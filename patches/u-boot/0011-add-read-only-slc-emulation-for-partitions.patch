@@ -1,0 +1,317 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:11:00 +0000
+Subject: [PATCH 11/13] mtd: Add read-only SLC emulation for partitions
+
+UBI and UBIFS are only safe on an MLC NAND when the partition runs in
+SLC mode: only the first page of each pair is used, so programming a
+page can never disturb data written earlier in its pair. Linux
+supports this per partition, with the MTD_SLC_ON_MLC_EMULATION flag
+set by the "slc-mode" device tree property or by an "slc" suffix in
+the mtdparts= command line, and mainline UBI refuses MLC partitions
+without it. For U-Boot to boot from such a UBI (ubi part, ubifsload)
+it has to read the partition the same way.
+
+Add the flag and, for partitions that have it, the read side of the
+emulation: every eraseblock of the parent appears as an eraseblock of
+erasesize / ngroups in the partition, and SLC page n of an eraseblock
+is read from the parent's page given by mtd_pairing_info_to_wunit()
+for group 0, pair n. ECC statistics, bad block checks and the
+partition size follow the same mapping. The flag comes from the
+"slc-mode" property of fixed partitions, or from an "slc" suffix in
+mtdparts, as in Linux; cmd/mtdparts.c accepts the suffix and keeps the
+raw offsets and sizes.
+
+Only reads are emulated. An SLC partition is read-only in U-Boot:
+erase returns -EROFS and the write hooks are not set, so U-Boot can
+never program a page of it. If the parent has no pairing scheme, or
+the partition isn't aligned to eraseblocks, the partition is
+registered without emulation and read-only, with an error message.
+
+Based on Linux commit 9e3307a16953 ("mtd: Add support for emulated
+SLC mode on MLC NANDs") and commit 1998053c8e80 ("mtd: partitions:
+ofpart: Parse the slc-mode property"), both by Boris Brezillon.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND: all 128 SLC pages of a block
+read from the right MLC pages, reads cross partition boundaries
+correctly, bad blocks map through, and 'ubi part' attaches read-only.
+What isn't tested yet is booting from a UBI that Linux wrote in SLC
+mode: that's the next thing I'm doing on the board.
+
+ cmd/mtdparts.c                 |    7 ++
+ drivers/mtd/mtdpart.c          |  176 ++++++++++++++++++++++++++++++++++++++++
+ include/linux/mtd/partitions.h |    1 
+ include/mtd/mtd-abi.h          |    1 
+ 4 files changed, 183 insertions(+), 2 deletions(-)
+
+diff --git a/cmd/mtdparts.c b/cmd/mtdparts.c
+index 571b79f091d..d9d9d550f64 100644
+--- a/cmd/mtdparts.c
++++ b/cmd/mtdparts.c
+@@ -657,6 +657,13 @@ static int part_parse(const char *const partdef, const char **ret, struct part_i
+ 		p += 2;
+ 	}
+ 
++	/*
++	 * SLC emulation is handled by the MTD partitions (drivers/mtd/mtdpart.c);
++	 * the partitions defined here keep the raw (MLC) offsets and sizes.
++	 */
++	if (strncmp(p, "slc", 3) == 0)
++		p += 3;
++
+ 	/* check for next partition definition */
+ 	if (*p == ',') {
+ 		if (size == SIZE_REMAINING) {
+diff --git a/drivers/mtd/mtdpart.c b/drivers/mtd/mtdpart.c
+index f3b7f1ee13c..7828e4db555 100644
+--- a/drivers/mtd/mtdpart.c
++++ b/drivers/mtd/mtdpart.c
+@@ -149,6 +149,12 @@ static int mtd_parse_partition(const char **_mtdparts,
+ 		mtdparts += 2;
+ 	}
+ 
++	/* Check if the partition uses SLC emulation on MLC NAND */
++	if (strncmp(mtdparts, "slc", 3) == 0) {
++		partition->add_flags |= MTD_SLC_ON_MLC_EMULATION;
++		mtdparts += 3;
++	}
++
+ 	/* Check for a potential next partition definition */
+ 	if (*mtdparts == ',') {
+ 		if (partition->size == MTD_SIZE_REMAINING) {
+@@ -511,6 +517,136 @@ static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
+ 	return res;
+ }
+ 
++/*
++ * SLC emulation on MLC NAND (MTD_SLC_ON_MLC_EMULATION), as in Linux: only the
++ * first page of each pair (group 0) is used, so every eraseblock of the parent
++ * shows up as an eraseblock of erasesize / ngroups in the partition, and SLC
++ * page n of an eraseblock is the parent page returned by
++ * mtd_pairing_info_to_wunit() for { .group = 0, .pair = n }.
++ *
++ * Only reads are supported: SLC partitions are read-only in U-Boot.
++ */
++static loff_t part_slc_to_parent(struct mtd_info *mtd, loff_t ofs)
++{
++	return mtd->offset +
++	       (loff_t)mtd_div_by_eb(ofs, mtd) * mtd->parent->erasesize;
++}
++
++static int part_slc_read_oob(struct mtd_info *mtd, loff_t from,
++			     struct mtd_oob_ops *ops)
++{
++	struct mtd_info *parent = mtd->parent;
++	int npairs = mtd_wunit_per_eb(parent) / mtd_pairing_groups(parent);
++	struct mtd_ecc_stats stats = parent->ecc_stats;
++	struct mtd_oob_ops adjops = *ops;
++	struct mtd_pairing_info info;
++	unsigned int oobavail;
++	int max_bitflips = 0;
++	int wunit, ret = 0;
++	u32 ebofs, pageofs;
++	loff_t base, pos;
++
++	if (from >= mtd->size)
++		return -EINVAL;
++	if (ops->datbuf && from + ops->len > mtd->size)
++		return -EINVAL;
++
++	ebofs = mtd_mod_by_eb(from, mtd);
++	base = part_slc_to_parent(mtd, from);
++	info.group = 0;
++	info.pair = mtd_div_by_ws(ebofs, mtd);
++	pageofs = mtd_mod_by_ws(ebofs, mtd);
++	oobavail = mtd_oobavail(mtd, ops);
++
++	ops->retlen = 0;
++	ops->oobretlen = 0;
++
++	while (ops->retlen < ops->len || ops->oobretlen < ops->ooblen) {
++		if (info.pair >= npairs) {
++			info.pair = 0;
++			base += parent->erasesize;
++		}
++
++		wunit = mtd_pairing_info_to_wunit(parent, &info);
++		if (wunit < 0) {
++			ret = wunit;
++			break;
++		}
++		pos = mtd_wunit_to_offset(parent, base, wunit);
++
++		adjops.len = ops->len - ops->retlen;
++		if (adjops.len > mtd->writesize - pageofs)
++			adjops.len = mtd->writesize - pageofs;
++
++		adjops.ooblen = ops->ooblen - ops->oobretlen;
++		if (adjops.ooblen > oobavail - adjops.ooboffs)
++			adjops.ooblen = oobavail - adjops.ooboffs;
++
++		ret = parent->_read_oob(parent, pos + pageofs, &adjops);
++		if (ret < 0)
++			break;
++
++		max_bitflips = max(max_bitflips, ret);
++		ops->retlen += adjops.retlen;
++		ops->oobretlen += adjops.oobretlen;
++		if (adjops.datbuf)
++			adjops.datbuf += adjops.retlen;
++		if (adjops.oobbuf)
++			adjops.oobbuf += adjops.oobretlen;
++		adjops.ooboffs = 0;
++		pageofs = 0;
++		info.pair++;
++	}
++
++	if (unlikely(mtd_is_eccerr(ret)))
++		mtd->ecc_stats.failed += parent->ecc_stats.failed - stats.failed;
++	else
++		mtd->ecc_stats.corrected +=
++			parent->ecc_stats.corrected - stats.corrected;
++
++	return ret < 0 ? ret : max_bitflips;
++}
++
++static int part_slc_read(struct mtd_info *mtd, loff_t from, size_t len,
++			 size_t *retlen, u_char *buf)
++{
++	struct mtd_oob_ops ops = {
++		.mode = MTD_OPS_PLACE_OOB,
++		.len = len,
++		.datbuf = buf,
++	};
++	int ret;
++
++	ret = part_slc_read_oob(mtd, from, &ops);
++	*retlen = ops.retlen;
++
++	return ret;
++}
++
++static int part_slc_block_isbad(struct mtd_info *mtd, loff_t ofs)
++{
++	return mtd->parent->_block_isbad(mtd->parent,
++					 part_slc_to_parent(mtd, ofs));
++}
++
++static int part_slc_erase(struct mtd_info *mtd, struct erase_info *instr)
++{
++	return -EROFS;
++}
++
++/* Size of a partition in the address space of its parent */
++static uint64_t part_parent_size(struct mtd_info *part)
++{
++	uint64_t size = part->size;
++
++	if (part->flags & MTD_SLC_ON_MLC_EMULATION) {
++		do_div(size, part->erasesize);
++		size *= part->parent->erasesize;
++	}
++
++	return size;
++}
++
+ static inline void free_partition(struct mtd_info *p)
+ {
+ 	kfree(p->name);
+@@ -579,7 +715,7 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
+ 
+ 	/* set up the MTD object for this partition */
+ 	slave->type = master->type;
+-	slave->flags = master->flags & ~part->mask_flags;
++	slave->flags = (master->flags & ~part->mask_flags) | part->add_flags;
+ 	slave->size = part->size;
+ 	slave->writesize = master->writesize;
+ 	slave->writebufsize = master->writebufsize;
+@@ -761,6 +897,40 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
+ 		}
+ 	}
+ 
++	if (slave->flags & MTD_SLC_ON_MLC_EMULATION) {
++		int ngroups = mtd_pairing_groups(master);
++
++		if (master->type != MTD_MLCNANDFLASH || !master->pairing ||
++		    ngroups < 2 || mtd_is_partition(master) ||
++		    mtd_mod_by_eb(slave->offset, master) ||
++		    mtd_mod_by_eb(slave->size, master)) {
++			printk(KERN_ERR"mtd: partition \"%s\": SLC emulation needs eraseblock-aligned partitions of an MLC NAND with a known pairing scheme -- force read-only\n",
++			       part->name);
++			slave->flags &= ~(MTD_SLC_ON_MLC_EMULATION | MTD_WRITEABLE);
++			goto out_register;
++		}
++
++		slave->erasesize = master->erasesize / ngroups;
++		slave->size = (u64)mtd_div_by_eb(slave->size, master) *
++			      slave->erasesize;
++
++		/* Only reads are emulated */
++		slave->flags &= ~MTD_WRITEABLE;
++		slave->_read = part_slc_read;
++		slave->_read_oob = part_slc_read_oob;
++		slave->_write = NULL;
++		slave->_write_oob = NULL;
++		slave->_panic_write = NULL;
++		slave->_erase = part_slc_erase;
++		slave->_block_isreserved = NULL;
++		slave->_block_isbad = master->_block_isbad ?
++				      part_slc_block_isbad : NULL;
++		slave->_block_markbad = NULL;
++		slave->_lock = NULL;
++		slave->_unlock = NULL;
++		slave->_is_locked = NULL;
++	}
++
+ out_register:
+ 	return slave;
+ }
+@@ -875,7 +1045,7 @@ int add_mtd_partitions(struct mtd_info *master,
+ 
+ 		add_mtd_device(slave);
+ 
+-		cur_offset = slave->offset + slave->size;
++		cur_offset = slave->offset + part_parent_size(slave);
+ 	}
+ 
+ 	return 0;
+@@ -931,6 +1101,8 @@ int add_mtd_partitions_of(struct mtd_info *master)
+ 			part.mask_flags |= MTD_WRITEABLE;
+ 		if (ofnode_read_bool(child, "lock"))
+ 			part.mask_flags |= MTD_POWERUP_LOCK;
++		if (ofnode_read_bool(child, "slc-mode"))
++			part.add_flags |= MTD_SLC_ON_MLC_EMULATION;
+ 
+ 		part.offset = offset;
+ 		part.size = size;
+diff --git a/include/linux/mtd/partitions.h b/include/linux/mtd/partitions.h
+index 1959a695855..628018d3d40 100644
+--- a/include/linux/mtd/partitions.h
++++ b/include/linux/mtd/partitions.h
+@@ -40,6 +40,7 @@ struct mtd_partition {
+ 	uint64_t size;			/* partition size */
+ 	uint64_t offset;		/* offset within the master MTD space */
+ 	uint32_t mask_flags;		/* master MTD flags to mask out for this partition */
++	uint32_t add_flags;		/* flags to add to the partition */
+ 	struct nand_ecclayout *ecclayout;	/* out of band layout for this partition (NAND only) */
+ };
+ 
+diff --git a/include/mtd/mtd-abi.h b/include/mtd/mtd-abi.h
+index ea244fbaeb0..96850aff93a 100644
+--- a/include/mtd/mtd-abi.h
++++ b/include/mtd/mtd-abi.h
+@@ -94,6 +94,7 @@ struct mtd_write_req {
+ #define MTD_BIT_WRITEABLE	0x800	/* Single bits can be flipped */
+ #define MTD_NO_ERASE		0x1000	/* No erase necessary */
+ #define MTD_POWERUP_LOCK	0x2000	/* Always locked after reset */
++#define MTD_SLC_ON_MLC_EMULATION 0x4000	/* Emulate SLC behavior on MLC NANDs */
+ 
+ /* Some common devices / combinations of capabilities */
+ #define MTD_CAP_ROM		0
+-- 
+2.56.1
+

@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:02:00 +0000
+Subject: [PATCH 02/13] mtd: rawnand: sunxi: Set nsectors before use
+
+sunxi_nand_hw_syndrome_ecc_ctrl_init() checks that every ECC step has
+the same user data length, so that NAND_ECC_HW_SYNDROME can refuse a
+variable layout. The loop runs up to nsectors, but nsectors is only
+assigned further down, after the loop, so the check runs on an
+uninitialized variable: it can check no steps at all, or read past the
+end of sunxi_nand->user_data_bytes[].
+
+Compute nsectors before the loop.
+
+Fixes: dbed35acee32 ("mtd: rawnand: sunxi: introduce variable user data length")
+Assisted-by: LLM
+---
+Hello there,
+
+I found this while splitting up my CHIP changes, by reading the code.
+No board in the tree uses the syndrome ECC mode, so this is
+compile-tested only.
+
+ drivers/mtd/nand/raw/sunxi_nand.c |    3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index 6a4113d342f..19105f4384f 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -1632,6 +1632,8 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
+ 	if (ret)
+ 		return ret;
+ 
++	nsectors = mtd->writesize / ecc->size;
++
+ 	for (i = 0; i < nsectors; i++)
+ 		if (sunxi_nfc_user_data_sz(sunxi_nand, i) !=
+ 		    sunxi_nfc_user_data_sz(sunxi_nand, 0)) {
+@@ -1643,7 +1645,6 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
+ 	ecc->write_page = sunxi_nfc_hw_syndrome_ecc_write_page;
+ 
+ 	layout = ecc->layout;
+-	nsectors = mtd->writesize / ecc->size;
+ 
+ 	for (i = 0; i < (ecc->bytes * nsectors); i++)
+ 		layout->eccpos[i] = i;
+-- 
+2.56.1
+

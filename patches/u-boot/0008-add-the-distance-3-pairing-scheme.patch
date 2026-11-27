@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:08:00 +0000
+Subject: [PATCH 08/13] mtd: rawnand: Add the distance-3 pairing scheme
+
+Many MLC NANDs pair page 0 with page 2, page 1 with page 4, and page
+2n - 1 with page 2n + 2 after that, up to the last pair (253, 255).
+Linux calls this the "distance 3" pairing scheme and uses it for the
+Hynix H27UCG8T2ETR-BC and the Toshiba TC58TEG5DCLTA00.
+
+Port it from Linux, with the table from the Hynix datasheet in a
+comment, and export it as dist3_pairing_scheme for the chip drivers.
+
+Based on Linux commit 18729b17769c ("mtd: rawnand: Define the
+"distance 3" MLC pairing scheme") by Boris Brezillon.
+
+Assisted-by: LLM
+---
+Hello there,
+
+the lower pages it gives for a 256-page block match the datasheet
+table; that was checked on the board through the SLC partitions added
+later in the series.
+
+ drivers/mtd/nand/raw/nand_base.c |   63 ++++++++++++++++++++++++++++++++++++++
+ include/linux/mtd/rawnand.h      |    3 ++
+ 2 files changed, 66 insertions(+)
+
+diff --git a/drivers/mtd/nand/raw/nand_base.c b/drivers/mtd/nand/raw/nand_base.c
+index 48e3685d995..3e0d474b9ea 100644
+--- a/drivers/mtd/nand/raw/nand_base.c
++++ b/drivers/mtd/nand/raw/nand_base.c
+@@ -47,6 +47,69 @@
+ #include <asm/io.h>
+ #include <linux/errno.h>
+ 
++/*
++ * "dist3" pairing scheme, e.g. Hynix H27UCG8T2ETR-BC (datasheet table 3-2)
++ * on 256-page blocks:
++ *
++ *	pair	group 0	group 1
++ *	0	0	2
++ *	1	1	4
++ *	n	2n - 1	2n + 2
++ *	126	251	254
++ *	127	253	255	(last pair: distance 2 instead of 3)
++ *
++ * Lower (group 0) pages are page 0 and all odd pages but the last one.
++ */
++static int nand_pairing_dist3_get_info(struct mtd_info *mtd, int page,
++				       struct mtd_pairing_info *info)
++{
++	int lastpage = (mtd->erasesize / mtd->writesize) - 1;
++	int dist = 3;
++
++	if (page == lastpage)
++		dist = 2;
++
++	if (!page || ((page & 1) && page != lastpage)) {
++		info->group = 0;
++		info->pair = (page + 1) / 2;
++	} else {
++		info->group = 1;
++		info->pair = (page + 1 - dist) / 2;
++	}
++
++	return 0;
++}
++
++static int nand_pairing_dist3_get_wunit(struct mtd_info *mtd,
++					const struct mtd_pairing_info *info)
++{
++	int lastpair = ((mtd->erasesize / mtd->writesize) - 1) / 2;
++	int page = info->pair * 2;
++	int dist = 3;
++
++	if (!info->group && !info->pair)
++		return 0;
++
++	if (info->pair == lastpair && info->group)
++		dist = 2;
++
++	if (!info->group)
++		page--;
++	else
++		page += dist - 1;
++
++	if (page >= mtd->erasesize / mtd->writesize)
++		return -EINVAL;
++
++	return page;
++}
++
++const struct mtd_pairing_scheme dist3_pairing_scheme = {
++	.ngroups = 2,
++	.get_info = nand_pairing_dist3_get_info,
++	.get_wunit = nand_pairing_dist3_get_wunit,
++};
++
+ /* Define default oob placement schemes for large and small page devices */
+ #ifndef CONFIG_SYS_NAND_DRIVER_ECC_LAYOUT
+ static struct nand_ecclayout nand_oob_8 = {
+diff --git a/include/linux/mtd/rawnand.h b/include/linux/mtd/rawnand.h
+index 3e80b134063..511648e3c12 100644
+--- a/include/linux/mtd/rawnand.h
++++ b/include/linux/mtd/rawnand.h
+@@ -1166,6 +1166,9 @@ extern const struct nand_manufacturer_ops micron_nand_manuf_ops;
+ extern const struct nand_manufacturer_ops amd_nand_manuf_ops;
+ extern const struct nand_manufacturer_ops macronix_nand_manuf_ops;
+ 
++/* MLC pairing schemes */
++extern const struct mtd_pairing_scheme dist3_pairing_scheme;
++
+ int nand_default_bbt(struct mtd_info *mtd);
+ int nand_markbad_bbt(struct mtd_info *mtd, loff_t offs);
+ int nand_isreserved_bbt(struct mtd_info *mtd, loff_t offs);
+-- 
+2.56.1
+

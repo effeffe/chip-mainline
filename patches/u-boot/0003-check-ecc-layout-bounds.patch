@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:03:00 +0000
+Subject: [PATCH 03/13] mtd: rawnand: sunxi: Check ECC layout bounds
+
+sunxi_nand_hw_common_ecc_ctrl_init() describes the OOB layout in a
+struct nand_ecclayout: one eccpos[] entry for every ECC byte of every
+ECC step, and one oobfree[] entry per step plus a trailing one. Both
+arrays have a fixed size, CONFIG_SYS_NAND_MAX_ECCPOS and
+CONFIG_SYS_NAND_MAX_OOBFREE, and nothing checks the layout against
+them.
+
+With 16 KiB pages and 56-bit ECC per 1 KiB, as on the NextThing Co.
+CHIP, that is 16 steps of 98 ECC bytes: 1568 eccpos[] entries. With
+the default CONFIG_SYS_NAND_MAX_ECCPOS of 680, the writes during probe
+run past the end of eccpos[], over oobavail and oobfree[], and about
+3 KiB past the end of the heap allocation that holds the layout. The
+only visible symptom was 'mtd list' reporting "OOB available:
+1577803256 bytes".
+
+Refuse such a layout, with an error that names the two options to
+raise, instead of corrupting the heap.
+
+Assisted-by: LLM
+---
+Hello there,
+
+on the CHIP, with CONFIG_SYS_NAND_MAX_ECCPOS=1664 (as CHIP_defconfig
+sets it later in this series), the check passes and nothing changes.
+I haven't run the failing case on hardware since adding the check.
+
+ drivers/mtd/nand/raw/sunxi_nand.c |   16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index 19105f4384f..d351b965037 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -1536,6 +1536,22 @@ static int sunxi_nand_hw_common_ecc_ctrl_init(struct mtd_info *mtd,
+ 		goto err;
+ 	}
+ 
++	/*
++	 * The layout lists every ECC byte in eccpos[] and one free region
++	 * per ECC step plus a trailing one in oobfree[], both fixed-size
++	 * arrays (CONFIG_SYS_NAND_MAX_ECCPOS, CONFIG_SYS_NAND_MAX_OOBFREE).
++	 */
++	if (ecc->bytes * nsectors > ARRAY_SIZE(layout->eccpos) ||
++	    nsectors + 1 > ARRAY_SIZE(layout->oobfree)) {
++		dev_err(mtd->dev,
++			"ECC layout needs %d ECC bytes and %d free regions, increase CONFIG_SYS_NAND_MAX_ECCPOS (%zu) or CONFIG_SYS_NAND_MAX_OOBFREE (%zu)\n",
++			ecc->bytes * nsectors, nsectors + 1,
++			ARRAY_SIZE(layout->eccpos),
++			ARRAY_SIZE(layout->oobfree));
++		ret = -EINVAL;
++		goto err;
++	}
++
+ 	layout->eccbytes = (ecc->bytes * nsectors);
+ 
+ 	ecc->layout = layout;
+-- 
+2.56.1
+

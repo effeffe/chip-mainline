@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:06:00 +0000
+Subject: [PATCH 06/13] watchdog: sunxi: Keep re-arming until reset
+
+sunxi_wdt_expire_now() arms the watchdog with its shortest timeout
+(0.5 s), waits 500 ms and returns. On sun5i the watchdog sometimes
+doesn't fire. The reset is then reported as failed, and with no other
+sysreset driver 'reset' ends in
+
+  System reset not supported on this platform
+  ### ERROR ### Please RESET the board ###
+
+On a NextThing Co. CHIP (Allwinner R8, sun5i) that happened in 4 of 6
+tries, each needing a power cycle.
+
+The legacy reset_cpu() in arch/arm/mach-sunxi/board.c knows about it
+("sun5i sometimes gets stuck without this") and keeps writing the
+enable bit in a loop, and Linux's sunxi_wdt_restart() rewrites it
+every 5 ms until the reset happens. The driver model version lost
+that loop.
+
+Do the same as Linux: after arming the watchdog, keep setting
+WDT_MODE_EN every 5 ms and never return.
+
+Fixes: 93d34faeda4c ("watchdog: Add a driver for the sunxi watchdog")
+Assisted-by: LLM
+---
+Hello there,
+
+the hang is reproducible on my CHIP, and Linux's reboot, which has
+the loop, has always reset it. I haven't tested this change on the
+board yet: a run of resets from the U-Boot prompt is next on my list.
+
+ drivers/watchdog/sunxi_wdt.c |   13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/watchdog/sunxi_wdt.c b/drivers/watchdog/sunxi_wdt.c
+index 467db5fe9bf..b6cefe09029 100644
+--- a/drivers/watchdog/sunxi_wdt.c
++++ b/drivers/watchdog/sunxi_wdt.c
+@@ -107,13 +107,24 @@ static int sunxi_wdt_stop(struct udevice *dev)
+ 
+ static int sunxi_wdt_expire_now(struct udevice *dev, ulong flags)
+ {
++	struct sunxi_wdt_priv *priv = dev_get_priv(dev);
++	const struct sunxi_wdt_reg *regs = priv->regs;
++	void __iomem *base = priv->base;
+ 	int ret;
+ 
+ 	ret = sunxi_wdt_start(dev, 0, flags);
+ 	if (ret)
+ 		return ret;
+ 
+-	mdelay(500);
++	/*
++	 * Keep re-enabling the watchdog until it fires, as Linux and the
++	 * legacy sunxi reset_cpu() do: sun5i sometimes gets stuck otherwise.
++	 */
++	for (;;) {
++		mdelay(5);
++		writel(readl(base + regs->wdt_mode) | WDT_MODE_EN |
++		       regs->wdt_key_val, base + regs->wdt_mode);
++	}
+ 
+ 	return 0;
+ }
+-- 
+2.56.1
+

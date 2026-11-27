@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:13:00 +0000
+Subject: [PATCH 13/13] configs: CHIP: Enable raw NAND and UBI
+
+With the NAND controller in the device tree, enable the MTD and raw
+NAND stack on the NextThing Co. CHIP: MTD, DM_MTD (the sunxi driver
+binds as a UCLASS_MTD device) and MTD_RAW_NAND. On sun5i this enables
+NAND_SUNXI, which brings in the 'nand' command and the SPL NAND loader
+(U-Boot proper at 0x800000), so the board can boot from its NAND
+without FEL.
+
+Set the NAND geometry: 16 KiB pages, 1664-byte OOB, 4 MiB erase
+blocks. scripts/Makefile.xpl passes these to sunxi-spl-image-builder
+to produce spl/sunxi-spl-with-ecc.bin, the SPL in the BootROM's
+format for this NAND. Enable ONFI detection, which the Toshiba
+TC58TEG5DCLTA00 needs to be recognized at all.
+
+Set SYS_NAND_MAX_ECCPOS to 1664, as CHIP_pro_defconfig and
+Nintendo_NES_Classic_Edition_defconfig do: with 16 KiB pages and
+56-bit ECC per 1 KiB the ECC layout has 1568 ECC bytes, more than the
+default 680 entries of eccpos[].
+
+Enable the 'mtd' and 'mtdparts' commands with NextThing Co.'s
+partition layout: spl, spl-backup, uboot and env (4 MiB each), then
+UBI. UBI and UBIFS support come with CMD_UBI's default, so U-Boot can
+load the kernel and device tree from a UBIFS on the UBI partition.
+The environment stays in ENV_IS_NOWHERE.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND, booting Arch Linux ARM from
+UBIFS on the whole NAND (plain MLC for now): BootROM, SPL and U-Boot
+from NAND, then the kernel and DTB from UBIFS.
+
+For the SLC mode the partition will become "-(UBI)slc" (or
+"slc-mode" in the device tree); I'm testing that next, so this
+defconfig isn't final yet.
+
+ configs/CHIP_defconfig |   12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/configs/CHIP_defconfig b/configs/CHIP_defconfig
+index 70d2cfa563d..652cff566da 100644
+--- a/configs/CHIP_defconfig
++++ b/configs/CHIP_defconfig
+@@ -8,11 +8,23 @@ CONFIG_VIDEO_COMPOSITE=y
+ CONFIG_CHIP_DIP_SCAN=y
+ CONFIG_SPL_I2C=y
+ CONFIG_CMD_DFU=y
++CONFIG_CMD_MTD=y
++CONFIG_CMD_MTDPARTS=y
++CONFIG_MTDIDS_DEFAULT="nand0=sunxi-nand.0"
++CONFIG_MTDPARTS_DEFAULT="mtdparts=sunxi-nand.0:4m(spl),4m(spl-backup),4m(uboot),4m(env),-(UBI)"
+ CONFIG_DFU_RAM=y
+ CONFIG_SYS_I2C_MVTWSI=y
+ CONFIG_SYS_I2C_SLAVE=0x7f
+ CONFIG_SYS_I2C_SPEED=400000
+ # CONFIG_MMC is not set
++CONFIG_MTD=y
++CONFIG_DM_MTD=y
++CONFIG_MTD_RAW_NAND=y
++CONFIG_SYS_NAND_BLOCK_SIZE=0x400000
++CONFIG_SYS_NAND_ONFI_DETECTION=y
++CONFIG_SYS_NAND_PAGE_SIZE=0x4000
++CONFIG_SYS_NAND_OOBSIZE=0x680
++CONFIG_SYS_NAND_MAX_ECCPOS=1664
+ CONFIG_AXP_ALDO3_VOLT=3300
+ CONFIG_AXP_ALDO4_VOLT=3300
+ CONFIG_CONS_INDEX=2
+-- 
+2.56.1
+

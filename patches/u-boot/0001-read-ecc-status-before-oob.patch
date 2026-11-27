@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:01:00 +0000
+Subject: [PATCH 01/13] mtd: rawnand: sunxi: Read ECC status before OOB
+
+sunxi_nfc_hw_ecc_read_chunk() runs the ECC read of one chunk, then
+transfers that chunk's ECC and user data bytes from the OOB area with
+NAND_CMD_RNDOUT and sunxi_nfc_randomizer_read_buf(), and only after
+that reads NFC_REG_ECC_ST to find out whether the chunk could be
+corrected. The OOB transfer is another controller command, and
+starting it resets NFC_REG_ECC_ST. So by the time the driver looks at
+it, the NFC_ECC_ERR() bit of the chunk is always clear: an
+uncorrectable chunk comes back as good data instead of -EBADMSG, and
+the check for erased chunks with a few bitflips, which only runs on
+that error path, never runs either.
+
+Before commit 2e6852a84184 ("mtd: rawnand: sunxi: move ECC_PAT_FOUND
+register in SoC caps") the status was read once, right after the ECC
+read, and used for both the pattern-found and the error checks. That
+commit moved the pattern-found bits to a per-SoC register, and the
+NFC_REG_ECC_ST read below the OOB transfer.
+
+On the NextThing Co. CHIP (Hynix H27UCG8T2ETR-BC MLC NAND, 16 KiB
+pages, 56-bit ECC per 1 KiB) this made 'ubifsmount' fail on a UBIFS
+that Linux mounts cleanly:
+
+  UBIFS error: corrupt empty space at LEB 575:<offset>+3072
+
+The page at fault is erased. Linux reads it as all 0xff, after
+correcting 12 bitflips. U-Boot's 'nand read' returned chunks 0 to 2 as
+0xff and chunk 3 as descrambled garbage, and reported success. Chunk 3
+has a few bitflips, so the controller does not match its all-0xff
+pattern, and an erased chunk is not a valid ECC codeword, so the ECC
+engine flags it: exactly the case the erased-chunk check is for.
+
+Read NFC_REG_ECC_ST right after the ECC read again, as the Linux
+driver does in sunxi_nfc_hw_ecc_correct(). Also check the error bit
+before trusting the pattern-found bit, in the same order as Linux, so
+that a chunk is only treated as erased when the ECC engine did not
+flag it.
+
+Fixes: 2e6852a84184 ("mtd: rawnand: sunxi: move ECC_PAT_FOUND register in SoC caps")
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND: after this change 'ubifsmount'
+and 'ubifsload' work on the UBIFS that failed before, and U-Boot
+boots Linux from it. Pages that were never written read fine with or
+without the fix, because without bitflips every chunk matches the
+0xff pattern, which is why it took an erased page with bitflips to
+see it.
+
+ drivers/mtd/nand/raw/sunxi_nand.c |    9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index 49748fddf80..6a4113d342f 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -842,9 +842,15 @@ static int sunxi_nfc_hw_ecc_read_chunk(struct mtd_info *mtd,
+ 
+ 	*cur_off = oob_off + ecc->bytes + user_data_sz;
+ 
++	/*
++	 * Read the ECC status before starting any other command: the OOB
++	 * transfer below resets NFC_REG_ECC_ST.
++	 */
++	status = readl(nfc->regs + NFC_REG_ECC_ST);
+ 	pattern_found = readl(nfc->regs + nfc->caps->reg_pat_found);
+ 	pattern_found = field_get(NFC_ECC_PAT_FOUND_MSK(nfc), pattern_found);
+-	if (pattern_found & NFC_ECC_PAT_FOUND(nfc_step)) {
++	if (!(status & NFC_ECC_ERR(nfc_step)) &&
++	    (pattern_found & NFC_ECC_PAT_FOUND(nfc_step))) {
+ 		u8 pattern = 0xff;
+ 
+ 		if (unlikely(!(readl(nfc->regs + NFC_REG_PAT_ID(nfc)) & 0x1)))
+@@ -863,7 +869,6 @@ static int sunxi_nfc_hw_ecc_read_chunk(struct mtd_info *mtd,
+ 	nand->cmdfunc(mtd, NAND_CMD_RNDOUT, oob_off, -1);
+ 	sunxi_nfc_randomizer_read_buf(mtd, oob, ecc->bytes + user_data_sz, true, page);
+ 
+-	status = readl(nfc->regs + NFC_REG_ECC_ST);
+ 	if (status & NFC_ECC_ERR(nfc_step)) {
+ 		/*
+ 		 * Re-read the data with the randomizer disabled to identify
+-- 
+2.56.1
+

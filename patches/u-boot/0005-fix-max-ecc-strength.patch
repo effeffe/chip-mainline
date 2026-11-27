@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:05:00 +0000
+Subject: [PATCH 05/13] mtd: rawnand: sunxi_spl: Fix max ECC strength
+
+The SPL NAND driver finds the ECC configuration of a page by trying
+strengths until a read decodes, and nand_max_ecc_strength() gives the
+upper bound of that search. Since commit dbed35acee32 ("mtd: rawnand:
+sunxi: introduce variable user data length") it compares the ECC bytes
+of one sector plus the user data of all sectors against the OOB space
+of one sector:
+
+  ecc_bytes[ecc_idx] + total_user_data_sz > max_oobsize / nsectors
+
+On a 16 KiB page with 1 KiB sectors and a 1664-byte OOB that is 16
+sectors of 4 user data bytes, 64 bytes, against 104 bytes per sector,
+so no strength above 16 bits passes. The NextThing Co. CHIP's U-Boot
+proper is written with 56-bit ECC (and so is all of the data NextThing
+Co. wrote), so the SPL can't read it any more:
+
+  Trying to boot from NAND
+  Error: -5
+  SPL: failed to boot from all boot devices
+
+Compare page totals instead: the ECC bytes of all sectors plus the
+user data of all sectors against the whole OOB area. For the A10-class
+controller this gives back exactly the limits from before that commit
+(page size / ECC step: maximum strength before, after, with this fix):
+
+  2K/1K 32/32/32, 2K/512 16/none/16, 4K/1K 32/24/32,
+  4K/512 16/none/16, 8K/1K 40/24/40, 16K/1K 56/16/56
+
+On the H6/H616 controllers, with variable user data lengths, it is
+only more permissive, and the search still walks down until a read
+decodes.
+
+Fixes: dbed35acee32 ("mtd: rawnand: sunxi: introduce variable user data length")
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP booting from NAND (no FEL): with this change the
+BootROM-loaded SPL reads U-Boot proper (56-bit ECC) from 0x800000
+again and boots it. The table in the message comes from a model of
+the function, not from boards: I only have the 16K/1K case here.
+
+ drivers/mtd/nand/raw/sunxi_nand_spl.c |   11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand_spl.c b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+index cf351de4e8d..70f2192fe41 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand_spl.c
++++ b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+@@ -427,7 +427,7 @@ static int nand_maximize_user_data(struct nfc_config *conf, uint32_t oobsize,
+ 
+ static int nand_max_ecc_strength(struct nfc_config *conf)
+ {
+-	int max_oobsize, max_ecc_bytes;
++	int max_oobsize;
+ 	int nsectors = conf->page_size / conf->ecc_size;
+ 	unsigned int total_user_data_sz = 0;
+ 	int ecc_idx, i;
+@@ -453,8 +453,6 @@ static int nand_max_ecc_strength(struct nfc_config *conf)
+ 		return -EINVAL;
+ 	}
+ 
+-	max_ecc_bytes = max_oobsize / nsectors;
+-
+ 	/*
+ 	 * nand_min_user_data_sz() will return the total_user_data_sz in case
+ 	 * of a fixed user data length, or the minimal usable user data size
+@@ -463,8 +461,13 @@ static int nand_max_ecc_strength(struct nfc_config *conf)
+ 	 */
+ 	total_user_data_sz = nand_min_user_data_sz(conf, nsectors);
+ 
++	/*
++	 * ecc_bytes[] is per sector and total_user_data_sz covers the whole
++	 * page, so compare page totals against the OOB size.
++	 */
+ 	for (ecc_idx = 0; ecc_idx < ARRAY_SIZE(ecc_bytes); ecc_idx++) {
+-		if (ecc_bytes[ecc_idx] + total_user_data_sz > max_ecc_bytes)
++		if (ecc_bytes[ecc_idx] * nsectors + total_user_data_sz >
++		    max_oobsize)
+ 			break;
+ 	}
+ 
+-- 
+2.56.1
+

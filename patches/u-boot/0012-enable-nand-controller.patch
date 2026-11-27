@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:12:00 +0000
+Subject: [PATCH 12/13] arm: dts: sun5i-r8-chip: Enable NAND controller
+
+The NextThing Co. CHIP boots from its MLC NAND: an 8 GiB Hynix
+H27UCG8T2ETR-BC, or a 4 GiB Toshiba TC58TEG5DCLTA00 on some units. The
+upstream device tree that U-Boot takes from dts/upstream has no NAND
+node, so the sunxi NAND driver never probes, and U-Boot can't read the
+NAND at all.
+
+Add a U-Boot-only sun5i-r8-chip-u-boot.dtsi that enables the &nfc
+controller with chip select 0 and ready/busy line 0, using the
+nand_pins, nand_cs0_pin and nand_rb0_pin groups from sun5i.dtsi. The
+file includes sunxi-u-boot.dtsi: U-Boot only picks up the first
+-u-boot.dtsi it finds for a board, and the sunxi one carries the
+binman description that produces u-boot-sunxi-with-spl.bin.
+
+Use "nand-ecc-maximize" instead of a fixed strength. The ID tables
+can't be trusted here: U-Boot lists the Hynix ID with 56-bit ECC per
+1 KiB, Linux with 40 bits, and the Toshiba part isn't in either. The
+maximum that fits in the OOB area is 56 bits on the Hynix (1664 OOB
+bytes, the strength NextThing Co.'s images use) and 40 bits on the
+Toshiba (1280 OOB bytes), and Linux's sunxi driver computes the same
+maximum, so U-Boot and Linux agree on the layout.
+
+Leave out nand-on-flash-bbt for now: when the NAND core finds no bad
+block table it writes one to the last blocks during probe, and
+enabling the controller should not write to the NAND by itself.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND: 'nand info' shows 16 KiB pages,
+1664 OOB bytes and 4 MiB blocks, 'nand bad' lists the same 8 factory
+bad blocks as NextThing Co.'s kernel, and U-Boot reads what Linux 7.3
+wrote with 56-bit ECC.
+
+ arch/arm/dts/sun5i-r8-chip-u-boot.dtsi |   34 ++++++++++++++++++++++++++++++++
+ 1 file changed, 34 insertions(+)
+ create mode 100644 arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+
+diff --git a/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi b/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+new file mode 100644
+index 00000000000..1ac4fd44e46
+--- /dev/null
++++ b/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * U-Boot additions for the NextThing Co. CHIP (Allwinner R8).
++ *
++ * The upstream (Linux) DT has no NAND node, because mainline Linux UBI
++ * refuses MLC NAND unless the partition is in SLC mode.
++ *
++ * The CHIP shipped with two MLC NANDs, so the ECC strength is not pinned:
++ * "nand-ecc-maximize" picks the strongest ECC with 1 KiB steps that fits the
++ * OOB area. That gives 56 bits on the 8 GiB Hynix H27UCG8T2ETR-BC (1664 OOB
++ * bytes per 16 KiB page), the strength the NTC images use, and 40 bits on the
++ * 4 GiB Toshiba TC58TEG5DCLTA00 (1280 OOB bytes). The ID tables do not agree
++ * on the Hynix part (56 bits in U-Boot, 40 in Linux), while the Linux sunxi
++ * driver computes the same maximum, so both see the same layout.
++ *
++ * No "nand-on-flash-bbt" for now: when no table is found, the NAND core
++ * writes one to the last blocks during probe. Add it back only after a
++ * full raw backup of the NAND exists.
++ */
++
++#include "sunxi-u-boot.dtsi"
++
++&nfc {
++	pinctrl-names = "default";
++	pinctrl-0 = <&nand_pins>, <&nand_cs0_pin>, <&nand_rb0_pin>;
++	status = "okay";
++
++	nand@0 {
++		reg = <0>;
++		allwinner,rb = <0>;
++		nand-ecc-mode = "hw";
++		nand-ecc-maximize;
++	};
++};
+-- 
+2.56.1
+

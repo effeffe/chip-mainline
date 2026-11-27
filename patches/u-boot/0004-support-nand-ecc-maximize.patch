@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:04:00 +0000
+Subject: [PATCH 04/13] mtd: rawnand: sunxi: Support nand-ecc-maximize
+
+The "nand-ecc-maximize" device tree property asks the NAND controller
+driver to use the strongest ECC that fits in the OOB area, instead of
+the strength from the chip's ID table or ONFI parameters. The NAND
+core already turns it into NAND_ECC_MAXIMIZE in ecc->options, but the
+sunxi driver ignores it.
+
+That matters for MLC chips whose ID tables disagree. U-Boot's
+nand_ids.c lists the Hynix NAND of the NextThing Co. CHIP (ID ad de 14
+a7 42 4a) as H27QCG8T2E5R-BCF with 56-bit ECC per 1 KiB; Linux lists
+the same ID as H27UCG8T2ETR-BC with 40 bits per 1 KiB, and the data
+NextThing Co. wrote uses 56 bits. If U-Boot and Linux each follow
+their own table, they use different ECC layouts for the same pages.
+Linux's sunxi driver supports "nand-ecc-maximize", so a device tree
+that sets it gets the same layout from both.
+
+Port the computation from the Linux driver: 1 KiB ECC steps, 2 bytes
+reserved for the bad block marker, 4 user data bytes per step, an even
+number of ECC bytes per step, then the strongest supported strength
+whose ECC bytes fit. That gives 56 bits for the CHIP's Hynix NAND
+(1664 OOB bytes) and 40 bits for the Toshiba TC58TEG5DCLTA00 that
+other CHIPs have (1280 OOB bytes), the same as Linux.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND: U-Boot reads the UBIFS that
+Linux 7.3 wrote, so both picked 56 bits.
+
+One thing to fix before this goes anywhere: Linux 7.3 computes the
+maximum differently on controllers with a user data length register
+(H6, H616), where only one 4-byte word is reserved for the whole page.
+This port follows the fixed 4-bytes-per-step path for every SoC, so on
+those SoCs it would pick a weaker ECC than Linux. It should follow
+Linux there, or refuse.
+
+ drivers/mtd/nand/raw/sunxi_nand.c |   52 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index d351b965037..105c085eaef 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -1687,6 +1687,51 @@ static void sunxi_nand_ecc_cleanup(struct nand_ecc_ctrl *ecc)
+ }
+ #endif /* __UBOOT__ */
+ 
++/*
++ * "nand-ecc-maximize": use 1 KiB ECC steps and the strongest ECC whose bytes
++ * fit in the OOB area, next to the 2 bad block marker bytes and the 4 user
++ * data bytes of each step (same computation as the Linux driver).
++ */
++static int sunxi_nand_ecc_maximize(struct mtd_info *mtd,
++				   struct nand_ecc_ctrl *ecc)
++{
++	struct nand_chip *nand = mtd_to_nand(mtd);
++	struct sunxi_nfc *nfc = to_sunxi_nfc(nand->controller);
++	int nsectors, bytes, strength, i;
++
++	ecc->size = 1024;
++	nsectors = mtd->writesize / ecc->size;
++	if (!nsectors)
++		return -EINVAL;
++
++	/* Reserve 2 bytes for the BBM */
++	bytes = (mtd->oobsize - 2) / nsectors;
++
++	/* 4 non-ECC bytes are added before each ECC bytes section */
++	bytes -= 4;
++
++	/* and bytes has to be even. */
++	if (bytes % 2)
++		bytes--;
++
++	strength = bytes * 8 / fls(8 * ecc->size);
++
++	for (i = 0; i < nfc->caps->nstrengths; i++) {
++		if (nfc->caps->ecc_strengths[i] > strength)
++			break;
++	}
++
++	if (!i) {
++		dev_err(mtd->dev, "no ECC strength fits in %u OOB bytes\n",
++			mtd->oobsize);
++		return -ENOTSUPP;
++	}
++
++	ecc->strength = nfc->caps->ecc_strengths[i - 1];
++
++	return 0;
++}
++
+ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
+ {
+ 	struct nand_chip *nand = mtd_to_nand(mtd);
+@@ -1694,6 +1739,13 @@ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
+ 	struct sunxi_nfc *nfc = to_sunxi_nfc(sunxi_nand->nand.controller);
+ 	int ret;
+ 
++	if ((ecc->mode == NAND_ECC_HW || ecc->mode == NAND_ECC_HW_SYNDROME) &&
++	    (ecc->options & NAND_ECC_MAXIMIZE)) {
++		ret = sunxi_nand_ecc_maximize(mtd, ecc);
++		if (ret)
++			return ret;
++	}
++
+ 	if (!ecc->size) {
+ 		ecc->size = nand->ecc_step_ds;
+ 		ecc->strength = nand->ecc_strength_ds;
+-- 
+2.56.1
+
