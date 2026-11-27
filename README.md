@@ -1,0 +1,175 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+
+# Mainline U-Boot and Linux on the NextThing Co. CHIP
+
+Patches, scripts and notes for running the NextThing Co. CHIP (Allwinner R8,
+sun5i) on mainline U-Boot v2026.10 and Linux 7.3.6, with Arch Linux ARM on its
+MLC NAND, booting on its own with no FEL and no USB stick.
+
+The whole story, in the order it happened, is in the blog post
+[Mainline U-Boot, Linux 7.3 and Arch Linux ARM on the NTC CHIP's MLC NAND](https://effeffe.github.io/blog/2026/ntc-chip-mainline-arch-linux-arm-nand/).
+
+**Work in progress.** The NAND currently runs in plain MLC mode (the full
+8 GiB, no protection for paired pages). SLC mode is the next step and isn't
+tested yet.
+
+## Boot chain
+
+```
+BootROM (mask ROM, the only closed code before Linux)
+  -> U-Boot SPL v2026.10, NAND blocks 0 and 1, in the BootROM's format
+  -> U-Boot v2026.10, NAND block 2
+  -> /boot/boot.scr, read from the UBIFS root
+  -> Linux 7.3.6 with Arch Linux ARM's linux-armv7 configuration
+  -> Arch Linux ARM on UBIFS, on the NAND's UBI partition
+```
+
+## Status
+
+Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
+
+- standalone NAND boot: BootROM, SPL, U-Boot, `boot.scr`, kernel, login;
+- U-Boot: raw NAND with 56-bit ECC per 1 KiB (`nand-ecc-maximize`), UBI and
+  UBIFS reads, USB host, the fastboot gadget;
+- Linux 7.3.6: NAND, UBI and UBIFS (lzo), USB host, I2C, the status LED,
+  WiFi (`r8723bs`, with the fix in `patches/linux`);
+- U-Boot's SLC partitions, read-only: page mapping, bad blocks, read-only UBI
+  attach.
+
+Not tested yet, or known problems:
+
+- **SLC mode end to end** (Linux writes, U-Boot boots from it): next.
+- **Warm reboot from Linux sometimes hangs** in the kernel's NAND bad-block
+  scan. Cold boots always work.
+- `reset` from the U-Boot prompt with the watchdog fix: not run repeatedly
+  yet.
+- The 4 GiB Toshiba TC58TEG5DCLTA00 NAND: compile-tested only.
+- `nand-ecc-maximize` in U-Boot only follows the A10-class computation; on
+  H6/H616 it must follow Linux 7.3 before it goes upstream (see the notes in
+  patch 4).
+
+## Layout
+
+| Path                | What                                                                                                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `patches/u-boot/`   | 13 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
+| `patches/linux/`    | 5 patches on Linux v7.3.6: board DT (I2C1, LED, NAND), the `r8723bs` fix, and a `LOCAL` UBI patch for plain MLC. |
+| `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
+| `configs/linux/`    | The one change on top of Arch Linux ARM's kernel configuration.                                             |
+| `boot/boot.cmd`     | The boot script U-Boot runs from the root filesystem.                                                       |
+| `scripts/`          | Build, FEL, fastboot-console, NAND backup and NAND image scripts.                                           |
+| `tools/nand/`       | Helpers for raw NAND dumps: descrambling, UBI headers, page maps, pairing checks.                           |
+| `brom/`             | Notes on the R8 BootROM, and the Ghidra and Python scripts used to analyse it (not the dump itself).        |
+
+The patches are drafts without `Signed-off-by:`; `git am -s` adds yours.
+Below each patch's `---` there's a note on how it was tested.
+
+## Building
+
+The scripts expect the U-Boot tree in `$U_BOOT` (default `../u-boot` next to
+this repository) and use `arm-linux-gnueabihf-`.
+
+### U-Boot
+
+```sh
+git clone https://source.denx.de/u-boot/u-boot.git
+cd u-boot
+git checkout -b chip v2026.10
+git am $(ls ../chip-mainline/patches/u-boot/*.patch | grep -v cover-letter)
+cd ../chip-mainline
+
+scripts/build-uboot.sh                 # plain build, to load over FEL
+scripts/build-uboot.sh nand-boot       # the one that goes into the NAND
+scripts/build-uboot.sh fel-debug       # console over fastboot, writes nothing
+```
+
+`scripts/fel-uboot.sh` loads a build over FEL (FEL pin, U14 pin 7, to ground
+at power-up; micro-USB to the host). The console is UART1 on U14 pins 3 (TX)
+and 5 (RX), 115200 8N1.
+
+### Linux
+
+```sh
+git clone --depth 1 --branch v7.3.6 \
+    https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+cd linux
+git am ../chip-mainline/patches/linux/*.patch
+mkdir build-chip
+curl -o build-chip/.config \
+    https://raw.githubusercontent.com/archlinuxarm/PKGBUILDs/master/core/linux-armv7/config
+scripts/kconfig/merge_config.sh -m -O build-chip build-chip/.config \
+    ../chip-mainline/configs/linux/chip.config
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- O=build-chip olddefconfig
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- O=build-chip -j$(nproc) zImage modules dtbs
+```
+
+The last patch (`LOCAL: ubi: ...`) is only needed for plain MLC; leave it out
+for SLC mode.
+
+## Putting it on the NAND
+
+**This erases NextThing Co.'s SPL and U-Boot.** Make a raw backup first
+(`scripts/nand-backup.sh`, read-only, about 25 minutes to a USB stick).
+NextThing Co.'s stock image can be flashed back with `scripts/flash-stock.sh`.
+
+1. Root filesystem. Boot Arch Linux ARM from a USB stick with the new kernel
+   (root on `/dev/sda1`), then format the UBI partition and copy the system
+   over:
+
+   ```sh
+   ubiformat /dev/mtd4
+   ubiattach -p /dev/mtd4
+   ubimkvol /dev/ubi0 -N rootfs -m
+   mount -t ubifs -o compr=lzo ubi0:rootfs /mnt   # U-Boot can't read zstd
+   rsync -aHAXx --numeric-ids / /mnt/
+   ```
+
+   Install the kernel as `/boot/zImage-7.3.6-chip` and the DTB as
+   `/boot/dtbs/sun5i-r8-chip-7.3.6.dtb`, copy `boot/boot.cmd` to
+   `/boot/boot.cmd`, and on the CHIP run
+   `mkimage -A arm -T script -C none -n "CHIP NAND boot" -d /boot/boot.cmd /boot/boot.scr`.
+
+2. Boot loader images:
+
+   ```sh
+   scripts/mk-nand-boot-images.sh "$U_BOOT/build-chip-nand-boot" out
+   ```
+
+   `spl-400000-4000-680.bin` is one raw 4 MiB block in the BootROM's format
+   (4 copies of the SPL, at the pages the BootROM tries), `uboot-400000.bin`
+   is U-Boot proper padded to one block.
+
+3. Write them from the `fel-debug` U-Boot, loaded together with the images:
+
+   ```sh
+   sunxi-fel -p uboot "$U_BOOT/build-chip-fel-debug/u-boot-sunxi-with-spl.bin" \
+       write 0x46000000 out/spl-400000-4000-680.bin \
+       write 0x47000000 out/uboot-400000.bin
+   fastboot continue      # leaves fastboot; the prompt is on UART1
+   ```
+
+   then at the U-Boot prompt:
+
+   ```
+   nand erase 0x0 0xc00000
+   nand write.raw.noverify 0x46000000 0x0 0x100
+   nand write.raw.noverify 0x46000000 0x400000 0x100
+   nand write 0x47000000 0x800000 0x400000
+   ```
+
+   Remove the FEL jumper and power-cycle.
+
+## The BootROM
+
+`brom/AUDIT.md` summarises what the R8's BootROM does on this board (no
+signature checks, the NAND search order and formats, the state it hands to
+the SPL, FEL), and `brom/BROM_MAP.md` maps all of it. The dump itself is
+Allwinner's code and is not in this repository; `sunxi-fel read 0xffff0000
+0x8000 r8-brom.bin` makes one from any board in FEL mode.
+
+## Licence
+
+The scripts, tools, configuration files and notes are under the GNU General
+Public License, version 2 or (at your option) any later version
+(`GPL-2.0-or-later`, see `LICENSE`). The patches modify U-Boot and Linux
+files and keep the licence of the files they change.
