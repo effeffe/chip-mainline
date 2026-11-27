@@ -1,0 +1,5 @@
+# Logs and generated U-Boot scripts from scripts/
+/logs/
+# Build output, if a tree is built inside the repository
+build-*/
+__pycache__/
