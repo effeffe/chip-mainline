@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:02:00 +0000
+Subject: [PATCH 2/5] ARM: dts: sun5i: chip: Use heartbeat on the LED
+
+The white status LED of the NextThing Co. CHIP is driven by GPIO2 of
+the AXP209 PMIC and is simply switched on at boot. NextThing Co.'s
+device tree gave it the heartbeat trigger, which shows at a glance
+whether the kernel is still running, on a board that is often used
+without a screen.
+
+Do the same here.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP: the LED blinks the heartbeat once the kernel is up.
+Like the I2C1 change, this is a preference.
+
+ arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts |    1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+index 80f94e48720..8b4ccdfc068 100644
+--- a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
++++ b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+@@ -74,6 +74,7 @@
+ 			label = "chip:white:status";
+ 			gpios = <&axp_gpio 2 GPIO_ACTIVE_HIGH>;
+ 			default-state = "on";
++			linux,default-trigger = "heartbeat";
+ 		};
+ 	};
+ 
+-- 
+2.56.1
+

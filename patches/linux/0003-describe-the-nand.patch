@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:03:00 +0000
+Subject: [PATCH 3/5] ARM: dts: sun5i: chip: Describe the NAND
+
+The NextThing Co. CHIP has an MLC NAND as its only built-in storage:
+an 8 GiB Hynix H27UCG8T2ETR-BC, or a 4 GiB Toshiba TC58TEG5DCLTA00 on
+some units. The BootROM can only boot from it on this board, since the
+other boot media share its pins or are wired to the WiFi chip. The
+device tree has no NAND node, so Linux can't see it.
+
+Enable the NAND controller with chip select 0 and ready/busy line 0,
+and describe the partition layout NextThing Co. used, which their
+flashing tools and images expect: two copies of the SPL, U-Boot, the
+U-Boot environment (4 MiB each), then the root filesystem.
+
+Use "nand-ecc-maximize" rather than a fixed ECC strength. The ID
+tables disagree about the Hynix part (Linux lists 40 bits per 1 KiB,
+U-Boot 56), and the data NextThing Co. wrote uses 56 bits, which is
+the maximum that fits in its 1664-byte OOB area. On the Toshiba part,
+with 1280 bytes of OOB, the maximum is 40 bits. U-Boot computes the
+same, so both read the same layout. The scrambling and the pairing
+scheme come from the chip drivers.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND: the chip and its 8 factory bad
+blocks are found, ecc_strength is 56 with 1024-byte steps, and Arch
+Linux ARM runs from UBIFS on the rootfs partition.
+
+This isn't ready for upstream as it is. The rootfs partition is still
+plain MLC, which UBI rightly refuses without a local patch (the last
+patch here). The plan is "slc-mode" on that partition, which I'm
+testing next. An on-flash bad block table would also save about 6 s
+of scanning at every boot.
+
+ arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts |   50 +++++++++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+index 8b4ccdfc068..d7d8af4a10b 100644
+--- a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
++++ b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+@@ -165,6 +165,56 @@
+ 	status = "okay";
+ };
+ 
++/*
++ * The CHIP shipped with an 8 GiB Hynix H27UCG8T2ETR-BC or a 4 GiB Toshiba
++ * TC58TEG5DCLTA00 MLC NAND. "nand-ecc-maximize" gives 56 bits per 1 KiB on
++ * the Hynix (what the NTC images use) and 40 bits on the Toshiba; U-Boot
++ * computes the same. Scrambling comes from the chip drivers. The layout is
++ * the NTC one, so stock images and tools keep working.
++ */
++&nfc {
++	pinctrl-names = "default";
++	pinctrl-0 = <&nand_pins>, <&nand_cs0_pin>, <&nand_rb0_pin>;
++	status = "okay";
++
++	nand@0 {
++		reg = <0>;
++		allwinner,rb = <0>;
++		nand-ecc-maximize;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <2>;
++			#size-cells = <2>;
++
++			partition@0 {
++				label = "SPL";
++				reg = <0x0 0x0 0x0 0x400000>;
++			};
++
++			partition@400000 {
++				label = "SPL.backup";
++				reg = <0x0 0x400000 0x0 0x400000>;
++			};
++
++			partition@800000 {
++				label = "U-Boot";
++				reg = <0x0 0x800000 0x0 0x400000>;
++			};
++
++			partition@c00000 {
++				label = "env";
++				reg = <0x0 0xc00000 0x0 0x400000>;
++			};
++
++			partition@1000000 {
++				label = "rootfs";
++				reg = <0x0 0x1000000 0x1 0xff000000>;
++			};
++		};
++	};
++};
++
+ &ohci0 {
+ 	status = "okay";
+ };
+-- 
+2.56.1
+

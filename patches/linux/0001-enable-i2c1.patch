@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:01:00 +0000
+Subject: [PATCH 1/5] ARM: dts: sun5i: chip: Enable I2C1
+
+TWI1 is routed to the U13 expansion header of the NextThing Co. CHIP,
+and NextThing Co.'s own device tree enabled it, so add-on boards and
+sensors on that header worked out of the box. The mainline device
+tree disables it explicitly.
+
+Enable it, as in the vendor device tree. Nothing else on the board
+uses these pins.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP: /dev/i2c-0 to /dev/i2c-2 are all there, I2C1
+included. This is a board preference more than a fix, so it may not
+belong upstream.
+
+ arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts |    3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+index 8c784a2c086..80f94e48720 100644
+--- a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
++++ b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+@@ -130,8 +130,9 @@
+ 	status = "okay";
+ };
+ 
++/* TWI1 on the U13 header, enabled as in the NTC 4.4 DT. */
+ &i2c1 {
+-	status = "disabled";
++	status = "okay";
+ };
+ 
+ &i2c2 {
+-- 
+2.56.1
+

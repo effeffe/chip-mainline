@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:04:00 +0000
+Subject: [PATCH 4/5] staging: rtl8723bs: Fix NULL pForcedDataRate use
+
+Commit 2647d2110633 ("staging: rtl8723bs: remove unused ForcedDataRate
+from hal_com_data") removed the ForcedDataRate field and the
+ODM_CMNINFO_FORCED_RATE hook that pointed pDM_Odm->pForcedDataRate at
+it, but left the two places that dereference the pointer:
+ODM_TxPwrTrackSetPwr_8723B() and GetDeltaSwingTable_8723B(). Since
+then pForcedDataRate is NULL, and the first TX power tracking run,
+from the driver's command thread shortly after the interface is
+brought up, oopses:
+
+  Unable to handle kernel NULL pointer dereference at virtual address 00000000 when read
+  ...
+  PC is at GetDeltaSwingTable_8723B+0x28/0xbc [r8723bs]
+  LR is at ODM_TXPowerTrackingCallback_ThermalMeter+0x80/0x458 [r8723bs]
+
+The field was never written anywhere, so the value read through the
+pointer was always 0 ("auto rate"). Use 0 directly in both places.
+
+The driver is gone from mainline, replaced by rtw88, so this is a fix
+for the 7.3 stable series only.
+
+Fixes: 2647d2110633 ("staging: rtl8723bs: remove unused ForcedDataRate from hal_com_data")
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a NextThing Co. CHIP (Allwinner R8, RTL8723BS on SDIO) with
+7.3.6: without this change bringing wlan0 up oopses every time, with
+it WiFi associates and works.
+
+Before sending this to stable, the "LOCAL:" wording in the comments
+should go, and the now unused pForcedDataRate member could be
+removed in the same patch.
+
+ drivers/staging/rtl8723bs/hal/HalPhyRf_8723B.c |    9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/staging/rtl8723bs/hal/HalPhyRf_8723B.c b/drivers/staging/rtl8723bs/hal/HalPhyRf_8723B.c
+index 6c5f56d5a1f..ece40c5cfc6 100644
+--- a/drivers/staging/rtl8723bs/hal/HalPhyRf_8723B.c
++++ b/drivers/staging/rtl8723bs/hal/HalPhyRf_8723B.c
+@@ -164,7 +164,12 @@ void ODM_TxPwrTrackSetPwr_8723B(
+ 	u8 Final_CCK_Swing_Index = 0;
+ 
+ 	{
+-		u16 rate = *(pDM_Odm->pForcedDataRate);
++		/*
++		 * LOCAL: pForcedDataRate is never hooked since commit
++		 * 2647d2110633 ("staging: rtl8723bs: remove unused ForcedDataRate
++		 * from hal_com_data"); the field it pointed to was always 0.
++		 */
++		u16 rate = 0;
+ 
+ 		if (!rate) { /* auto rate */
+ 			if (pDM_Odm->TxRate != 0xFF)
+@@ -297,7 +302,7 @@ static void GetDeltaSwingTable_8723B(
+ 	struct adapter *Adapter = pDM_Odm->Adapter;
+ 	struct odm_rf_cal_t *pRFCalibrateInfo = &pDM_Odm->RFCalibrateInfo;
+ 	struct hal_com_data *pHalData = GET_HAL_DATA(Adapter);
+-	u16 rate = *(pDM_Odm->pForcedDataRate);
++	u16 rate = 0; /* LOCAL: see above, pForcedDataRate is NULL */
+ 	u8 channel = pHalData->CurrentChannel;
+ 
+ 	if (channel >= 1 && channel <= 14) {
+-- 
+2.56.1
+
