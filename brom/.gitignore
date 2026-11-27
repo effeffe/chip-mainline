@@ -1,0 +1,6 @@
+# The BootROM dump is Allwinner's copyrighted code, and so is anything
+# generated from it (decompiled C, Ghidra projects): keep them out of git.
+*.bin
+out/
+*.gpr
+*.rep/

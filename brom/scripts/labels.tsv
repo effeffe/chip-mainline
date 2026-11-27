@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# R8 / A13 (sun5i) BootROM labels. Applied by BromLabels.java after analysis.
+# kind: fn = function (created if Ghidra missed it), lbl = code/data label in ROM,
+#       ram = SRAM location, reg = peripheral register
+# address	kind	name	comment
+#
+# ---------------- exception vectors / trampolines (FEL half) ----------------
+0xffff0000	lbl	vectors	ARM exception vector table (SCTLR.V=1 at reset, so the CPU uses 0xFFFF0000)
+0xffff0004	fn	vec_undef	Undefined instruction -> b vec_hang
+0xffff0008	fn	vec_svc	SVC -> b vec_hang
+0xffff000c	fn	vec_pabort	Prefetch abort -> b vec_hang
+0xffff0010	fn	vec_dabort	Data abort -> b vec_hang
+0xffff0014	fn	vec_reserved	Reserved -> b vec_hang
+0xffff0018	fn	vec_irq	IRQ -> irq_entry (only used by FEL's USB driver)
+0xffff001c	fn	vec_fiq	FIQ -> b vec_hang
+0xffff0020	lbl	fel_vector	Documented FEL entry: b fel_entry. U-Boot SPL / sunxi-fel jump here to (re)enter FEL
+0xffff0024	fn	vec_hang	b . (infinite loop)
+0xffff0028	fn	reset_trampoline	ldr pc,=0xffff4000 (reset vector target)
+0xffff002c	fn	irq_entry	IRQ prologue: save regs, call usb_irq_handler, return with ^
+0xffff003c	fn	fel_entry	FEL init: SVC/IRQ stacks, caches off, CPU on OSC24M, USB PHY clocks, flat MMU at 0x8000, MMU on
+# ---------------- FEL: small libc ----------------
+0xffff014c	fn	memcpy8	byte-wise memcpy(dst, src, n)
+0xffff0174	fn	memset8	byte-wise memset(dst, c, n)
+0xffff0194	fn	delay_10k	busy loop, 10000 iterations
+0xffff01b4	fn	delay_n10k	delay_10k() x n
+0xffff01dc	fn	fel_loop_hook	empty hook, called every FEL loop iteration
+0xffff01e0	fn	fel_init_hook	empty hook, called at end of fel_usb_init
+0xffff01e4	fn	xfer_wait_idle	spin until xfer->busy (+0x18) != 1
+# ---------------- FEL: AW USB transport (AWUC / AWUS) ----------------
+0xffff0200	fn	awuc_req_clear	zero a 0x22-byte AWUC request buffer
+0xffff0228	fn	xfer_setup	xfer = {buf, len, 0, done=0, busy=1}
+0xffff0248	fn	awuc_receive	receive the 32-byte AWUC request on bulk OUT
+0xffff02c8	fn	awuc_data_phase	move data on bulk IN (dir=1) or OUT (dir=0)
+0xffff0334	fn	awuc_dispatch_dir	AWUC cmd 0x11 = device->host (IN), 0x12 = host->device (OUT)
+0xffff03a4	fn	awus_send_status	send the 13-byte "AWUS" status on bulk IN
+0xffff0414	fn	aw_usb_transaction	one AWUC -> data -> AWUS round trip
+0xffff0468	fn	aw_usb_transaction_w	wrapper around aw_usb_transaction
+0xffff0484	fn	fel_buf_desc	fill the static {addr, len, 2} descriptor at SRAM 0x7d04 (no range checks)
+# ---------------- FEL: protocol ----------------
+0xffff04c0	fn	fel_cmd_verify	FEL 0x001: reply "AWUSBFEX", SoC 0x1625, ver 1, 0x44, 8, scratchpad 0x7e00
+0xffff0540	fn	fel_cmd_get_ver	FEL 0x004: reply {1, 0}
+0xffff058c	fn	fel_cmd_is_ready	FEL 0x003: reply {2, 500}
+0xffff05d8	fn	fel_cmd_write	FEL 0x101 (download): host data -> any address
+0xffff063c	fn	fel_cmd_read	FEL 0x103 (upload): any address -> host
+0xffff06a0	fn	fel_cmd_exec_addr	FEL 0x102: fetch the execute address from the request
+0xffff06e0	fn	fel_send_status	send the 8-byte FEL status {0xffff, tag, state}
+0xffff0734	fn	fel_recv_request	receive the 16-byte FEL request
+0xffff0778	fn	fel_handle_request	FEL dispatcher: 0x001/0x003/0x004/0x101/0x102/0x103; others return status 1
+0xffff08e0	fn	fel_loop	for (;;) { fel_loop_hook(); fel_handle_request(); }
+0xffff0904	fn	ep0_xfer_done	xfer callback: busy = 0
+0xffff0910	fn	ep2_xfer_done	xfer callback: busy = 0
+0xffff091c	fn	ep1_xfer_done	xfer callback: busy = 0
+# ---------------- FEL: CPU / INTC helpers ----------------
+0xffff0928	fn	intc_enable_usb0	INTC_EN1 |= 0x40 (IRQ 38 = USB0)
+0xffff0940	fn	irq_disable	CPSR.I = 1
+0xffff0954	fn	irq_enable	CPSR.I = 0
+# ---------------- FEL: USB device stack (Mentor MUSB core) ----------------
+0xffff0968	fn	musb_set_index	USB_EPIND = ep
+0xffff0974	fn	musb_get_index	return USB_EPIND
+0xffff0980	fn	usb_desc_device	device descriptor: bcdUSB 0x0110, ep0 64, VID 0x1f3a PID 0xefe8 bcdDevice 0x02b3
+0xffff09e4	fn	usb_desc_config	config descriptor: 1 interface, bus powered, 300 mA
+0xffff0a24	fn	usb_desc_interface	interface descriptor: class ff/ff/ff, 2 endpoints
+0xffff0a64	fn	usb_desc_ep_out	endpoint 0x01 bulk OUT, 64 bytes
+0xffff0a98	fn	usb_desc_ep_in	endpoint 0x82 bulk IN, 64 bytes
+0xffff0acc	fn	usb_ep_pair	{ep_in, ep_out}
+0xffff0ad8	fn	usb_stub_a	empty
+0xffff0adc	fn	usb_stub_b	empty
+0xffff0ae0	fn	usb_stub_c	empty
+0xffff0ae4	fn	usb_ep_table_init	endpoint state table (ep0 + 2 bulk)
+0xffff0b7c	fn	usb_ctx_init	USB context: buffers + xfer objects
+0xffff0ba4	fn	xfer_ep0_init	control xfer object, callback ep0_xfer_done
+0xffff0bd0	fn	xfer_ep1_init	bulk OUT xfer object, callback ep1_xfer_done
+0xffff0c00	fn	xfer_ep2_init	bulk IN xfer object, callback ep2_xfer_done
+0xffff0c30	fn	usb_bind_xfers	attach xfer objects to the endpoint table
+0xffff0c44	fn	musb_disable_hs	USB_POWER &= ~HSENAB (0x20): FEL is full-speed only
+0xffff0c60	fn	fel_clock_up	PLL1 = 0x80001400 (24 MHz x 20 = 480 MHz); CPU <- PLL1, AXI /4, AHB /2, APB0 /2
+0xffff0cd0	fn	usb_iscr_force_id	USB_ISCR |= FORCE_ID_HIGH (device mode)
+0xffff0ce8	fn	usb_iscr_dpdm_pullup	USB_ISCR |= DPDM_PULLUP_EN, then also bits 10-11
+0xffff0d24	fn	usb_iscr_force_vbus	if DEVCTL VBUS level != valid: USB_ISCR |= FORCE_VBUS_HIGH
+0xffff0d6c	fn	usb_iscr_dpdm_off	USB_ISCR &= ~DPDM_PULLUP_EN
+0xffff0d84	fn	usb_session_valid	DEVCTL: B-device && session
+0xffff0dbc	fn	usb_phy_connect	INTC off, force ID/VBUS, wait for the session, then fel_clock_up()
+0xffff0e1c	fn	musb_ep_config	program MAXP and enable the endpoint interrupt
+0xffff0eac	fn	musb_config_bulk_eps	musb_ep_config for both bulk endpoints
+0xffff0ed0	fn	musb_device_init	SRAMC: SRAM -> USB, FIFO layout, IRQ enables, connect, soft-connect
+0xffff0f84	fn	fel_usb_init	musb_device_init + INTC USB0 + CPU IRQ on
+0xffff0fbc	fn	musb_ep_fifo	endpoint -> FIFO register address (USB_OTG + 4*ep)
+0xffff1088	fn	usb_stub_d	empty
+0xffff108c	fn	xfer_complete	xfer->busy = v; call xfer->callback
+0xffff10b4	fn	musb_tx_packet	IN: copy the next packet into the FIFO, set TxPktRdy
+0xffff1234	fn	musb_rx_packet	OUT: drain the FIFO into the xfer buffer
+0xffff13f4	fn	usb_xfer_submit	start a transfer on an endpoint
+0xffff15e8	fn	usb_xfer_submit_w	wrapper around usb_xfer_submit
+0xffff160c	fn	usb_ctrl_state_init	zero 3 words
+0xffff1620	fn	musb_ep0_read_setup	read the 8-byte SETUP packet from FIFO0
+0xffff169c	fn	usb_build_config_desc	concatenate config+interface+2 endpoint descriptors (32 bytes)
+0xffff1778	fn	usb_ep0_get_descriptor	GET_DESCRIPTOR (device/config/string 0 = LANGID 0x0409); bRequest 0xFE -> 1 byte 0
+0xffff18f0	fn	usb_ep0_irq	EP0 state machine: SET_ADDRESS/SET_CONFIGURATION/SET_INTERFACE/GET_DESCRIPTOR
+0xffff1bf8	fn	usb_bulk_irq	bulk endpoint interrupt: continue the RX/TX transfer
+0xffff1d20	fn	usb_irq_handler	top-level USB interrupt: reset/suspend/resume, EP0, bulk endpoints
+0xffff1fe8	fn	fel_scratch_fill	memset(0x7e00, 0xcc, 0x100)
+0xffff2000	fn	fel_main	build descriptors and xfer objects on the stack, fel_usb_init(), fel_loop()
+0xffff2240	fn	musb_wait_tx_done	wait for TXCSR.TxPktRdy == 0 (bounded)
+0xffff2294	fn	musb_get_intrusb	cached read of USB_INTRUSB
+0xffff22b8	fn	musb_ack_intrtx	clear a TX interrupt bit
+0xffff22d8	fn	musb_ack_intrusb	clear a USB interrupt bit
+0xffff22f8	fn	musb_fifo_write	copy bytes into an endpoint FIFO
+0xffff2368	fn	musb_fifo_read	copy bytes out of an endpoint FIFO
+# ---------------- FEL: MMU / caches (CP15) ----------------
+0xffff243c	fn	mmu_section_normal	page-table entry for a 1 MiB section: TEX=1 (normal, non-cacheable)
+0xffff2470	fn	mmu_build_flat_table	4096 x 1 MiB identity sections at 0x8000, strongly ordered, AP=RW, domain 15
+0xffff24ac	fn	mmu_mark_sram_brom	sections 0x000xxxxx (SRAM) and 0xfffxxxxx (BROM) -> normal
+0xffff24c4	fn	mmu_init_table	mmu_build_flat_table + mmu_mark_sram_brom
+0xffff24d8	fn	memcpy_fast	optimised memcpy (unrolled LDM/STM)
+0xffff25e4	fn	cp15_bp_enable	SCTLR.Z = 1 (unused)
+0xffff261c	fn	cp15_icache_enable	SCTLR.I = 1 (unused)
+0xffff2634	fn	cp15_dcache_enable	SCTLR.C = 1 (unused)
+0xffff264c	fn	cp15_l2_enable	ACTLR.L2EN = 1 (unused)
+0xffff2664	fn	cp15_mmu_enable	SCTLR.M = 1 (unused)
+0xffff267c	fn	cp15_caches_mmu_off	ACTLR.L2EN = 0; SCTLR M/C/Z/I = 0 (unused)
+0xffff26ac	fn	v7_dcache_clean_inv_all	set/way clean+invalidate of all data caches (unused)
+0xffff2740	fn	icache_invalidate_all	ICIALLU (unused)
+0xffff2754	fn	cache_flush_all	icache_invalidate_all + v7_dcache_clean_inv_all (unused)
+0xffff2768	fn	cache_sync_range	DCCMVAU + ICIMVAU per 64 B line, then BPIALL (unused)
+0xffff27a8	fn	dcache_flush_range	DCCIMVAC per line (unused)
+0xffff27d4	fn	dcache_clean_range	DCCMVAC per line (unused)
+0xffff2800	fn	dcache_inval_range	DCIMVAC per line, partial lines cleaned first (unused)
+0xffff2840	fn	tlb_invalidate_all	ITLBIALL + DTLBIALL (unused)
+0xffff2858	fn	irq_enable_save	CPSR.I = 0 (unused)
+0xffff2870	fn	irq_disable_save	CPSR.I = 1 (unused)
+0xffff2888	fn	fiq_enable_save	CPSR.F = 0 (unused)
+0xffff28a0	fn	fiq_disable_save	CPSR.F = 1 (unused)
+0xffff28b8	fn	cp15_high_vectors_on	SCTLR.V = 1 (unused)
+0xffff28d0	fn	cp15_high_vectors_off	SCTLR.V = 0 (unused)
+# ---------------- boot half: entry and selection ----------------
+0xffff4000	fn	brm_header_jump	first word of the eGON.BRM header: b boot_entry
+0xffff4004	lbl	egon_brm_magic	"eGON.BRM" + 0x20 + "1100" "1100" "1625"
+0xffff4020	fn	boot_entry	reset path: SVC + IRQ/FIQ masked, MMU/caches off, watchdog off, clocks /1, sp=0x8000
+0xffff40b4	fn	boot_select	FEL pin -> SDC0 -> NAND -> SDC2 -> SPI0 -> FEL; jump_to(0) on success
+# ---------------- boot half: SD/MMC (PIO, 1-bit bus) ----------------
+0xffff4144	fn	mmc_cmd0_go_idle	CMD0 with the 80-clock init sequence
+0xffff41b8	fn	mmc_cmd7_select	CMD7 select card (arg = RCA << 16)
+0xffff4254	fn	mmc_detect_type	CMD0, CMD8(0x1AA) -> SD v2; else CMD55+ACMD41 -> SD v1; else MMC
+0xffff4394	fn	sd_init_acmd41	CMD55+ACMD41 loop (<= 200 tries), HCS if CMD8 answered; CCS -> block addressing
+0xffff4594	fn	mmc_init_cmd1	CMD1 loop (<= 200 tries), sector-mode bit -> block addressing
+0xffff46ac	fn	mmc_cmd2_all_send_cid	CMD2
+0xffff4734	fn	mmc_cmd3_get_rca	CMD3; RCA = resp >> 16
+0xffff47dc	fn	mmc_card_identify	200 kHz clock, detect type, init, CID, RCA
+0xffff48d4	fn	mmc_card_setup	CMD7, then 12 MHz, block size 512, max timeouts
+0xffff4954	fn	mmc_init	mmc_pins_clk_on + mmc_controller_reset + identify + setup
+0xffff49c4	fn	mmc_exit	mmc_pins_clk_off
+0xffff49d8	fn	mmc_read_blocks	CMD17 (1 block) / CMD18 + auto-stop (n blocks); byte or block address
+0xffff4adc	fn	mmc_set_latch_edge	GCTRL bit 9 (Linux: SDXC_POSEDGE_LATCH_DATA); reads are tried with 0, then 1
+0xffff4b10	fn	mmc_update_clock	CMD reg = 0x80202000 (update clock only), wait; HLE -> error
+0xffff4b78	fn	mmc_pins_clk_on	SDC0: PF0-5 mux 2 + pull-ups; SDC2: PC6-11 mux 3 + pull-ups; AHB gate, CLK = OSC24M
+0xffff4c14	fn	mmc_controller_reset	GCTRL soft/FIFO/DMA reset, clear RINT, AHB access, FIFO thresholds
+0xffff4c88	fn	mmc_pins_clk_off	restore pins to reset defaults (PF_CFG0 0x00404044 / PC 0), gates off
+0xffff4d00	fn	mmc_set_clock	card clock off, divider, on (24 MHz / 2n); bus width 1; block size; timeout
+0xffff4de0	fn	mmc_send_cmd	issue a command, wait CMD_DONE, check RTO/RE/RCE, read the response
+0xffff4f2c	fn	mmc_read_data_pio	byte count, command, poll FIFO level, copy words from FIFO (+0x100), check DCRC/DRTO/...
+0xffff50ec	fn	boot_try_mmc	read 8 sectors at sector 16 -> magic, len <= 0x8000, 512-aligned -> read len -> checksum -> boot_media
+# ---------------- boot half: NAND ----------------
+0xffff528c	fn	nand_try_copy	at page P: read 1 page -> magic, len 1 KiB-aligned (no max) -> read len -> checksum -> boot_media=1
+0xffff53b8	fn	nand_scan_copies	pass 2: for cfg 0..16, for page 64..448 step 64: nand_try_copy
+0xffff5440	fn	nand_try_page0	pass 1: for cfg 0..16: nand_try_copy(page 0)
+0xffff54a4	fn	boot_try_nand	nand_try_page0 || nand_scan_copies
+0xffff54e4	fn	nand_cfg_load	copy nand_cfg_table[i] (0x28 bytes) to the stack
+0xffff5510	fn	bits_low	x & ((1 << n) - 1)
+0xffff5540	fn	nand_ddma_setup	DDMA0: NFC_IO_DATA -> SRAM dst, n bytes, start
+0xffff5578	fn	nand_wait_ddma	wait DDMA0 busy == 0 (bounded; 2 = timeout)
+0xffff55ac	fn	nand_wait_cmd_done	wait NFC_ST.CMD_INT (bounded)
+0xffff55e0	fn	nand_wait_cmdfifo	wait NFC_ST.CMD_FIFO not full (bounded)
+0xffff5614	fn	nand_wait_all	cmd FIFO, command done, DMA done
+0xffff5674	fn	nand_reset_chip	NAND command 0xFF (RESET), wait
+0xffff56bc	fn	nand_read_page_1k	read one page with 1 KiB ECC blocks: addr row = page, SEQ read, DDMA; ECC_ST -> 3 on error
+0xffff5800	fn	nand_read_page_512	same with 512 B ECC blocks
+0xffff5944	fn	nand_read_pages_1k	read n consecutive pages (1 KiB ECC)
+0xffff59a0	fn	nand_read_pages_512	read n consecutive pages (512 B ECC)
+0xffff5a18	fn	nand_pins_on	PC0-19 mux 2, drive 1, pulls
+0xffff5a54	fn	nand_controller_on	pins, AHB gate, NAND_SCLK from OSC24M, NFC_CTL = enable|reset
+0xffff5aec	fn	nand_pins_off	PC pins back to reset defaults
+0xffff5b24	fn	nand_ecc_ctl_reset	NFC_ECC_CTL = 0x4a800008 (reset value; seed 0x4a80)
+0xffff5b34	fn	nand_controller_off	ECC reset, NFC off, clock + gates off, pins off
+0xffff5b8c	fn	nand_ecc_setup	ECC_CTL: enable, mode (24/40/64), 512/1024 block, randomizer enable
+0xffff5c38	fn	nand_controller_config	apply a cfg: controller on, optional reset, ECC, page size, DDR type/timing, spare offset
+0xffff5d6c	fn	nand_page_bytes	NFC_CTL page size field -> 1 KiB / 4 KiB / 8 KiB
+# ---------------- boot half: SPI NOR / DataFlash ----------------
+0xffff5de8	fn	boot_try_spi	for method 0..1: read 256 B at 0 -> magic, 512-aligned (no max) -> read len -> checksum -> boot_media=3
+0xffff5ec0	fn	spi_pins_on	PC0-3 mux 3, pull-up on CS0
+0xffff5ee4	fn	spi_controller_on	gates, SPI0 clock, pins, SPI_CLK = 6 MHz, DMA requests, master enable
+0xffff5f44	fn	spi_pins_off	PC pins back to reset defaults
+0xffff5f5c	fn	spi_controller_off	DMA requests off, SPI off, pins off, gates off
+0xffff5fb8	fn	ndma0_wait	wait NDMA0 busy == 0
+0xffff5fec	fn	ndma1_wait	wait NDMA1 busy == 0
+0xffff6020	fn	spi_wait_int_idle	wait SPI_INT_STA bit 31 clear
+0xffff605c	fn	spi_wait_tc	wait SPI_INT_STA.TC (bit 16)
+0xffff6090	fn	spi_xfer_dma	BC/TC, NDMA1 TX cmd, NDMA0 RX data, XCH, wait
+0xffff621c	fn	spi_read_03	READ (0x03) + 24-bit address, 2 KiB chunks; count in 256 B units
+0xffff62b4	fn	spi_read_e8	legacy DataFlash 0xE8 continuous read, 256 B per 512 B address step
+0xffff633c	fn	spi_get_read_method	{spi_read_03, spi_read_e8}[i]
+# ---------------- boot half: image check and utilities ----------------
+0xffff6374	fn	egon_check_magic	memcmp(hdr + 4, "eGON.BT0", 8)
+0xffff63c0	fn	egon_check_sum	sum32 of image with hdr[0x0c] = 0x5F0A6C39 == stored checksum
+0xffff6454	fn	egon_check_image	magic + checksum (no callers)
+0xffff64a0	fn	delay_loop	busy loop n iterations
+0xffff64b8	fn	fel_pin_asserted	4 samples of SRAMC_VER bit 8; returns nonzero (-1) if all 4 are 0
+0xffff650c	fn	memcpy_words	memcpy with LDM/STM
+0xffff6590	fn	jump_to	mov pc, r0 (only ever 0x0 or fel_vector)
+0xffff6594	lbl	mmc_clkcfg_template	{div 0, 0, 1, 512, 0xffffff, 0xff}; div patched to 0x3c (200 kHz) for identification
+0xffff65ac	lbl	nand_cfg_table	17 x 0x28: {read_fn, ddr_type, reset, ddr_dly, ddr_tim, page/512, 5cyc, ecc_bits, rand, ecc_blk}
+0xffff6854	lbl	spi_read_methods	{spi_read_03, spi_read_e8}
+# ---------------- SRAM (data at fixed addresses) ----------------
+0x00000000	ram	spl_load_base	SPL is loaded here and entered here (eGON header start)
+0x00000004	ram	egon_hdr_magic	"eGON.BT0"
+0x0000000c	ram	egon_hdr_checksum	checksum word
+0x00000010	ram	egon_hdr_length	image length
+0x00000028	ram	egon_hdr_boot_media	written by BROM: 0 SDC0, 1 NAND, 2 SDC2, 3 SPI0
+0x00002000	ram	fel_irq_stack_top	FEL IRQ-mode stack top
+0x00007000	ram	fel_svc_stack_top	FEL SVC-mode stack top
+0x00007d00	ram	fel_ctx	pointer to the FEL USB context (on the FEL stack)
+0x00007d04	ram	fel_xfer_desc	static {addr, len, 2} buffer descriptor
+0x00007e00	ram	fel_scratchpad	256 B, filled with 0xcc; reported by FEL verify
+0x00008000	ram	boot_stack_top	boot path sp; FEL also puts its 16 KiB MMU table here
+# ---------------- peripheral registers ----------------
+0x01c00004	reg	SRAMC_CTRL1	bit 0: map SRAM block to USB0 (FEL)
+0x01c00024	reg	SRAMC_VER	bit 8 = FEL / boot-select pin level
+0x01c02000	reg	DMA_IRQ_EN	DMA base
+0x01c02100	reg	NDMA0_CFG	normal DMA channel 0 (SPI RX)
+0x01c02104	reg	NDMA0_SRC	-
+0x01c02108	reg	NDMA0_DST	-
+0x01c0210c	reg	NDMA0_BC	-
+0x01c02120	reg	NDMA1_CFG	normal DMA channel 1 (SPI TX)
+0x01c02124	reg	NDMA1_SRC	-
+0x01c02128	reg	NDMA1_DST	-
+0x01c0212c	reg	NDMA1_BC	-
+0x01c02300	reg	DDMA0_CFG	dedicated DMA channel 0 (NAND)
+0x01c02304	reg	DDMA0_SRC	-
+0x01c02308	reg	DDMA0_DST	-
+0x01c0230c	reg	DDMA0_BC	-
+0x01c02318	reg	DDMA0_PARA	-
+0x01c03000	reg	NFC_CTL	enable, reset, page size, DDR type, RAM method
+0x01c03004	reg	NFC_ST	status
+0x01c0300c	reg	NFC_TIMING_CTL	DDR delay / timing
+0x01c03014	reg	NFC_ADDR_LOW	column | row << 16
+0x01c03018	reg	NFC_ADDR_HIGH	row >> 16
+0x01c0301c	reg	NFC_SECTOR_NUM	ECC blocks per read
+0x01c03024	reg	NFC_CMD	command
+0x01c03028	reg	NFC_RCMD_SET	read commands 00h/30h, 05h/E0h
+0x01c03030	reg	NFC_IO_DATA	data port (DMA source)
+0x01c03034	reg	NFC_ECC_CTL	ECC enable/mode/block, randomizer enable + seed
+0x01c03038	reg	NFC_ECC_ST	per-block ECC error bits
+0x01c030a0	reg	NFC_SPARE_AREA	spare area offset
+0x01c05000	reg	SPI0_RXDATA	-
+0x01c05004	reg	SPI0_TXDATA	-
+0x01c05008	reg	SPI0_CTL	-
+0x01c05010	reg	SPI0_INT_STA	-
+0x01c05014	reg	SPI0_DMA_CTL	-
+0x01c0501c	reg	SPI0_CLK_CTL	-
+0x01c05020	reg	SPI0_BC	burst count
+0x01c05024	reg	SPI0_TC	transmit count
+0x01c0f100	reg	MMC0_FIFO	SD0 data FIFO (MMC2 FIFO is +0x2000)
+0x01c13040	reg	USB_POWER	MUSB POWER (HSENAB = 0x20, soft-connect = 0x40)
+0x01c13041	reg	USB_DEVCTL	MUSB DEVCTL
+0x01c13042	reg	USB_EPIND	MUSB endpoint index
+0x01c13044	reg	USB_INTRTX	-
+0x01c13046	reg	USB_INTRRX	-
+0x01c13048	reg	USB_INTRTXE	-
+0x01c1304a	reg	USB_INTRRXE	-
+0x01c1304c	reg	USB_INTRUSB	-
+0x01c13050	reg	USB_INTRUSBE	-
+0x01c13080	reg	USB_TXMAXP	-
+0x01c13082	reg	USB_CSR0_TXCSR	-
+0x01c13084	reg	USB_RXMAXP	-
+0x01c13086	reg	USB_RXCSR	-
+0x01c13088	reg	USB_COUNT	COUNT0 / RXCOUNT
+0x01c13090	reg	USB_TXFIFOSZ	-
+0x01c13092	reg	USB_TXFIFOADD	-
+0x01c13094	reg	USB_RXFIFOSZ	-
+0x01c13096	reg	USB_RXFIFOADD	-
+0x01c13098	reg	USB_FADDR	function address (SET_ADDRESS)
+0x01c13400	reg	USB_ISCR	Allwinner PHY/ID/VBUS force register
+0x01c20000	reg	CCU_PLL1_CFG	PLL1 (CPU)
+0x01c20054	reg	CCU_CPU_AHB_APB0	CPU clock source + AXI/AHB/APB0 dividers
+0x01c20060	reg	CCU_AHB_GATING0	bit 0 USB0, 6 DMA, 8 MMC0, 10 MMC2, 13 NAND, 20 SPI0
+0x01c20068	reg	CCU_APB0_GATING	bit 5 PIO
+0x01c20080	reg	CCU_NAND_SCLK	-
+0x01c20088	reg	CCU_SD0_CLK	-
+0x01c20090	reg	CCU_SD2_CLK	-
+0x01c200a0	reg	CCU_SPI0_CLK	-
+0x01c200cc	reg	CCU_USBPHY_CFG	-
+0x01c20440	reg	INTC_EN0	-
+0x01c20444	reg	INTC_EN1	-
+0x01c20448	reg	INTC_EN2	-
+0x01c20848	reg	PC_CFG0	PC0-7 function
+0x01c2084c	reg	PC_CFG1	PC8-15 function
+0x01c20850	reg	PC_CFG2	PC16-19 function
+0x01c2085c	reg	PC_DRV0	-
+0x01c20860	reg	PC_DRV1	-
+0x01c20864	reg	PC_PULL0	reset 0x00005140
+0x01c20868	reg	PC_PULL1	-
+0x01c208b4	reg	PF_CFG0	PF0-5 function (reset 0x00404044 = JTAG + UART0)
+0x01c208d0	reg	PF_PULL0	-
+0x01c20c94	reg	WDOG_MODE	watchdog mode (bit 0 enable)
