@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:04:00 +0000
-Subject: [PATCH 04/13] mtd: rawnand: sunxi: Support nand-ecc-maximize
+Date: Fri, 27 Nov 2026 18:05:00 +0000
+Subject: [PATCH 05/14] mtd: rawnand: sunxi: Support nand-ecc-maximize
 
 The "nand-ecc-maximize" device tree property asks the NAND controller
 driver to use the strongest ECC that fits in the OOB area, instead of
@@ -43,10 +43,10 @@ Linux there, or refuse.
  1 file changed, 52 insertions(+)
 
 diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
-index d351b965037..105c085eaef 100644
+index 063d30dcbb5..b65c95db5a6 100644
 --- a/drivers/mtd/nand/raw/sunxi_nand.c
 +++ b/drivers/mtd/nand/raw/sunxi_nand.c
-@@ -1687,6 +1687,51 @@ static void sunxi_nand_ecc_cleanup(struct nand_ecc_ctrl *ecc)
+@@ -1713,6 +1713,51 @@ static void sunxi_nand_ecc_cleanup(struct nand_ecc_ctrl *ecc)
  }
  #endif /* __UBOOT__ */
  
@@ -98,7 +98,7 @@ index d351b965037..105c085eaef 100644
  static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
  {
  	struct nand_chip *nand = mtd_to_nand(mtd);
-@@ -1694,6 +1739,13 @@ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
+@@ -1720,6 +1765,13 @@ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
  	struct sunxi_nfc *nfc = to_sunxi_nfc(sunxi_nand->nand.controller);
  	int ret;
  

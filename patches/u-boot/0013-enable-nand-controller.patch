@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:12:00 +0000
-Subject: [PATCH 12/13] arm: dts: sun5i-r8-chip: Enable NAND controller
+Date: Fri, 27 Nov 2026 18:13:00 +0000
+Subject: [PATCH 13/14] arm: dts: sun5i-r8-chip: Enable NAND controller
 
 The NextThing Co. CHIP boots from its MLC NAND: an 8 GiB Hynix
 H27UCG8T2ETR-BC, or a 4 GiB Toshiba TC58TEG5DCLTA00 on some units. The

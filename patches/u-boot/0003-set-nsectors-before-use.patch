@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:02:00 +0000
-Subject: [PATCH 02/13] mtd: rawnand: sunxi: Set nsectors before use
+Date: Fri, 27 Nov 2026 18:03:00 +0000
+Subject: [PATCH 03/14] mtd: rawnand: sunxi: Set nsectors before use
 
 sunxi_nand_hw_syndrome_ecc_ctrl_init() checks that every ECC step has
 the same user data length, so that NAND_ECC_HW_SYNDROME can refuse a
@@ -25,10 +25,10 @@ compile-tested only.
  1 file changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
-index 6a4113d342f..19105f4384f 100644
+index 7df41812ff4..27a67d3aa2b 100644
 --- a/drivers/mtd/nand/raw/sunxi_nand.c
 +++ b/drivers/mtd/nand/raw/sunxi_nand.c
-@@ -1632,6 +1632,8 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
+@@ -1658,6 +1658,8 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
  	if (ret)
  		return ret;
  
@@ -37,7 +37,7 @@ index 6a4113d342f..19105f4384f 100644
  	for (i = 0; i < nsectors; i++)
  		if (sunxi_nfc_user_data_sz(sunxi_nand, i) !=
  		    sunxi_nfc_user_data_sz(sunxi_nand, 0)) {
-@@ -1643,7 +1645,6 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
+@@ -1669,7 +1671,6 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
  	ecc->write_page = sunxi_nfc_hw_syndrome_ecc_write_page;
  
  	layout = ecc->layout;

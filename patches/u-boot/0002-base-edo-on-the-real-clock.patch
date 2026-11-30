@@ -1,0 +1,136 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:02:00 +0000
+Subject: [PATCH 02/14] mtd: rawnand: sunxi: Base EDO on the real clock
+
+sunxi_nand_chip_set_timings() turns on EDO mode, where the controller
+samples read data on the next RE# falling edge, when the timing mode's
+tRC_min is below 30 ns. But the controller's read cycle is two clock
+periods, and the clock is set by the slowest of all the timings it has
+to meet: the CLE, ALE and CE# setup and hold times each take a single
+clock, so the clock is often much slower than tRC_min alone allows.
+
+For ONFI mode 4, tRC_min is 25 ns, so EDO gets enabled, but the 20 ns
+tCS limits the clock to 50 MHz, a 40 ns cycle. With EDO the data is
+then sampled 20 ns after RE# went high again, while a chip only has
+to keep driving it for tRHOH after that edge: 15 ns in mode 4, and on
+the Hynix H27UCG8T2ETR-BC. The read can sample a bus that is no
+longer driven.
+
+Decide as the Linux driver does in sunxi_nfc_setup_interface(): from
+the clock the controller actually gets, use EDO if the cycle is
+shorter than 30 ns or if tREA is longer than a clock period. To know
+that clock, move the divider computation out of
+sunxi_nfc_set_clk_rate() into sunxi_nfc_clk_dividers(), which also
+returns the resulting rate.
+
+Fixes: 4ccae81cdadc ("mtd: nand: Add the sunxi NAND controller driver")
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP (Hynix H27UCG8T2ETR-BC) in ONFI mode 4: the NAND
+clock is 50 MHz and EDO stays off, as in Linux, and U-Boot reads UBI
+and UBIFS from the NAND and boots Linux from it. I haven't tried mode
+4 with the old rule, i.e. with EDO on, to show the failure; modes 0 to
+3 were not affected by it, since their tRC_min is at least 30 ns.
+
+ drivers/mtd/nand/raw/sunxi_nand.c |   56 +++++++++++++++++++++++++++----------
+ 1 file changed, 41 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index 6a4113d342f..7df41812ff4 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -170,19 +170,36 @@ static inline struct sunxi_nfc *to_sunxi_nfc(struct nand_hw_control *ctrl)
+ 	return container_of(ctrl, struct sunxi_nfc, controller);
+ }
+ 
++/*
++ * Dividers that give a NAND clock of at most @hz from PLL6. Returns the rate
++ * they actually give.
++ */
++static unsigned long sunxi_nfc_clk_dividers(unsigned long hz, int *div_m,
++					    int *div_n)
++{
++	int m, n;
++
++	m = (clock_get_pll6() + hz - 1) / hz;
++	for (n = 0; n < 3 && m > 16; n++) {
++		if (m % 2)
++			m++;
++		m >>= 1;
++	}
++	if (m > 16)
++		m = 16;
++
++	*div_m = m;
++	*div_n = n;
++
++	return clock_get_pll6() / (m << n);
++}
++
+ static void sunxi_nfc_set_clk_rate(unsigned long hz)
+ {
+ 	void * const ccm = (void *)SUNXI_CCM_BASE;
+ 	int div_m, div_n;
+ 
+-	div_m = (clock_get_pll6() + hz - 1) / hz;
+-	for (div_n = 0; div_n < 3 && div_m > 16; div_n++) {
+-		if (div_m % 2)
+-			div_m++;
+-		div_m >>= 1;
+-	}
+-	if (div_m > 16)
+-		div_m = 16;
++	sunxi_nfc_clk_dividers(hz, &div_m, &div_n);
+ 
+ 	/* config mod clock */
+ 	writel(CCM_NAND_CTRL_ENABLE | CCM_NAND_CTRL_PLL6 |
+@@ -1281,6 +1298,7 @@ static int sunxi_nand_chip_set_timings(struct sunxi_nfc *nfc,
+ {
+ 	u32 min_clk_period = 0;
+ 	s32 tWB, tADL, tWHR, tRHW, tCAD;
++	int div_m, div_n;
+ 
+ 	/* T1 <=> tCLS */
+ 	if (timings->tCLS_min > min_clk_period)
+@@ -1378,13 +1396,6 @@ static int sunxi_nand_chip_set_timings(struct sunxi_nfc *nfc,
+ 	/* TODO: A83 has some more bits for CDQSS, CS, CLHZ, CCS, WC */
+ 	chip->timing_cfg = NFC_TIMING_CFG(tWB, tADL, tWHR, tRHW, tCAD);
+ 
+-	/*
+-	 * ONFI specification 3.1, paragraph 4.15.2 dictates that EDO data
+-	 * output cycle timings shall be used if the host drives tRC less than
+-	 * 30 ns.
+-	 */
+-	chip->timing_ctl = (timings->tRC_min < 30000) ? NFC_TIMING_CTL_EDO : 0;
+-
+ 	/* Convert min_clk_period from picoseconds to nanoseconds */
+ 	min_clk_period = DIV_ROUND_UP(min_clk_period, 1000);
+ 
+@@ -1396,6 +1407,21 @@ static int sunxi_nand_chip_set_timings(struct sunxi_nfc *nfc,
+ 	 */
+ 	chip->clk_rate = 1000000000L / min_clk_period;
+ 
++	/*
++	 * ONFI specification 3.1, paragraph 4.15.2 dictates that EDO data
++	 * output cycle timings shall be used if the host drives tRC less than
++	 * 30 ns. Decide on the clock the controller actually gets, as Linux
++	 * does: the setup times often make it slower than tRC_min alone would,
++	 * and EDO with a long RE# high time samples the data after the chip
++	 * may have stopped driving it (tRHOH). Also use EDO if tREA is longer
++	 * than a clock period.
++	 */
++	min_clk_period = 1000000000L / sunxi_nfc_clk_dividers(chip->clk_rate,
++							       &div_m, &div_n);
++	chip->timing_ctl = 0;
++	if (min_clk_period * 2 < 30 || min_clk_period * 1000 < timings->tREA_max)
++		chip->timing_ctl = NFC_TIMING_CTL_EDO;
++
+ 	return 0;
+ }
+ 
+-- 
+2.56.1
+

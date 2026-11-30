@@ -41,7 +41,10 @@ Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
 - plain MLC, the opt-in: Linux and U-Boot both ran from a UBI on the whole
   MLC partition;
 - NAND bus timings from the chip's datasheet (Linux): 50 MHz controller
-  clock instead of ONFI mode 0, and UBIFS mounted with `bulk_read`.
+  clock instead of ONFI mode 0, and UBIFS mounted with `bulk_read`;
+- the same 50 MHz in U-Boot (ONFI mode 4 instead of mode 1, with EDO
+  decided from the real clock), and no more probing for the HDMI
+  controller the R8 doesn't have.
 
 MLC and SLC on the same system, both still at ONFI mode 0 (128 MiB of random
 data, cold cache for the read):
@@ -79,13 +82,13 @@ Not tested yet, or known problems:
 - The 4 GiB Toshiba TC58TEG5DCLTA00 NAND: compile-tested only.
 - `nand-ecc-maximize` in U-Boot only follows the A10-class computation; on
   H6/H616 it must follow Linux 7.3 before it goes upstream (see the notes in
-  patch 4).
+  patch 5).
 
 ## Layout
 
 | Path                | What                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `patches/u-boot/`   | 13 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
+| `patches/u-boot/`   | 14 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
 | `patches/linux/`    | 6 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode), and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
 | `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
 | `configs/linux/`    | The one change on top of Arch Linux ARM's kernel configuration.                                             |

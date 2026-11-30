@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:13:00 +0000
-Subject: [PATCH 13/13] configs: CHIP: Enable raw NAND and UBI
+Date: Fri, 27 Nov 2026 18:14:00 +0000
+Subject: [PATCH 14/14] configs: CHIP: Enable raw NAND and UBI
 
 With the NAND controller in the device tree, enable the MTD and raw
 NAND stack on the NextThing Co. CHIP: MTD, DM_MTD (the sunxi driver
@@ -30,6 +30,13 @@ UBIFS support come with CMD_UBI's default, so U-Boot can load the
 kernel and device tree from a UBIFS on that partition. The
 environment stays in ENV_IS_NOWHERE.
 
+Disable VIDEO_HDMI, which defaults to y on sun5i: the R8 has no HDMI
+controller (only the A10s has one). With it, U-Boot waited for a hot
+plug signal and tried to read EDID from hardware that isn't there,
+printing "DDC: timeout reading EDID" three times and losing more than
+a second at every boot, before falling back to the composite output,
+which stays the video console.
+
 Assisted-by: LLM
 ---
 Hello there,
@@ -40,14 +47,19 @@ and DTB from a UBIFS that Linux wrote in SLC mode. It also worked
 with the plain MLC layout ("-(UBI)" without the suffix), which I keep
 as a local option.
 
- configs/CHIP_defconfig |   12 ++++++++++++
- 1 file changed, 12 insertions(+)
+ configs/CHIP_defconfig |   13 +++++++++++++
+ 1 file changed, 13 insertions(+)
 
 diff --git a/configs/CHIP_defconfig b/configs/CHIP_defconfig
-index 70d2cfa563d..fb6a714d346 100644
+index 70d2cfa563d..44f77ab088b 100644
 --- a/configs/CHIP_defconfig
 +++ b/configs/CHIP_defconfig
-@@ -8,11 +8,23 @@ CONFIG_VIDEO_COMPOSITE=y
+@@ -4,15 +4,28 @@ CONFIG_DEFAULT_DEVICE_TREE="allwinner/sun5i-r8-chip"
+ CONFIG_SPL=y
+ CONFIG_MACH_SUN5I=y
+ CONFIG_DRAM_TIMINGS_DDR3_800E_1066G_1333J=y
++# CONFIG_VIDEO_HDMI is not set
+ CONFIG_VIDEO_COMPOSITE=y
  CONFIG_CHIP_DIP_SCAN=y
  CONFIG_SPL_I2C=y
  CONFIG_CMD_DFU=y

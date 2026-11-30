@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:03:00 +0000
-Subject: [PATCH 03/13] mtd: rawnand: sunxi: Check ECC layout bounds
+Date: Fri, 27 Nov 2026 18:04:00 +0000
+Subject: [PATCH 04/14] mtd: rawnand: sunxi: Check ECC layout bounds
 
 sunxi_nand_hw_common_ecc_ctrl_init() describes the OOB layout in a
 struct nand_ecclayout: one eccpos[] entry for every ECC byte of every
@@ -33,10 +33,10 @@ I haven't run the failing case on hardware since adding the check.
  1 file changed, 16 insertions(+)
 
 diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
-index 19105f4384f..d351b965037 100644
+index 27a67d3aa2b..063d30dcbb5 100644
 --- a/drivers/mtd/nand/raw/sunxi_nand.c
 +++ b/drivers/mtd/nand/raw/sunxi_nand.c
-@@ -1536,6 +1536,22 @@ static int sunxi_nand_hw_common_ecc_ctrl_init(struct mtd_info *mtd,
+@@ -1562,6 +1562,22 @@ static int sunxi_nand_hw_common_ecc_ctrl_init(struct mtd_info *mtd,
  		goto err;
  	}
  

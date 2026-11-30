@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:09:00 +0000
-Subject: [PATCH 09/13] mtd: rawnand: hynix: Add H27UCG8T2ETR-BC init
+Date: Fri, 27 Nov 2026 18:10:00 +0000
+Subject: [PATCH 10/14] mtd: rawnand: hynix: Add H27UCG8T2ETR-BC init
 
 The Hynix H27UCG8T2ETR-BC is the 8 GiB MLC NAND of the NextThing Co.
 CHIP. Like Linux, set NAND_NEED_SCRAMBLING for it (MLC cells need
@@ -13,6 +13,12 @@ ID table. U-Boot's full-ID table names the same ID
 "H27QCG8T2E5R-BCF", so match the ID bytes (ad de 14 a7 42 4a)
 instead.
 
+The same table gives ONFI timing mode 1 for this ID. The datasheet
+(rev 1.0, table 2-7) allows more: mode 4 is the fastest ONFI mode
+within it, since mode 5's 15 ns CE# setup time (tCS) is shorter than
+the 20 ns the chip needs. Use mode 4. On the sunxi controller this
+relies on the EDO fix earlier in this series.
+
 Based on Linux commit eec417fd317a ("mtd: rawnand: hynix: Add support
 for H27UCG8T2ETR-BC MLC NAND") by Chris Morgan.
 
@@ -21,16 +27,19 @@ Assisted-by: LLM
 Hello there,
 
 tested on a CHIP with this NAND, together with the SLC partitions
-later in the series.
+later in the series. With mode 4 the sunxi controller runs the NAND at
+50 MHz (a 40 ns cycle) instead of about 27 MHz (73 ns) in mode 1, the
+same as Linux 7.3 with the chip's datasheet timings; U-Boot attaches
+UBI, mounts UBIFS and loads the kernel from it as before.
 
- drivers/mtd/nand/raw/nand_hynix.c |   19 +++++++++++++++++++
- 1 file changed, 19 insertions(+)
+ drivers/mtd/nand/raw/nand_hynix.c |   26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
 
 diff --git a/drivers/mtd/nand/raw/nand_hynix.c b/drivers/mtd/nand/raw/nand_hynix.c
-index 547ce7c9203..940308bd03a 100644
+index 547ce7c9203..7eaaa0f252e 100644
 --- a/drivers/mtd/nand/raw/nand_hynix.c
 +++ b/drivers/mtd/nand/raw/nand_hynix.c
-@@ -69,6 +69,20 @@ static void hynix_nand_decode_id(struct nand_chip *chip)
+@@ -69,6 +69,27 @@ static void hynix_nand_decode_id(struct nand_chip *chip)
  	}
  }
  
@@ -46,12 +55,19 @@ index 547ce7c9203..940308bd03a 100644
 +
 +	chip->options |= NAND_NEED_SCRAMBLING;
 +	mtd_set_pairing_scheme(mtd, &dist3_pairing_scheme);
++
++	/*
++	 * The ID table gives mode 1 for this ID. Mode 4 is the fastest ONFI
++	 * mode within the chip's datasheet (rev 1.0, table 2-7): mode 5 has a
++	 * 15 ns CE# setup time (tCS), the chip needs 20 ns.
++	 */
++	chip->onfi_timing_mode_default = 4;
 +}
 +
  static int hynix_nand_init(struct nand_chip *chip)
  {
  	if (!nand_is_slc(chip))
-@@ -76,6 +90,11 @@ static int hynix_nand_init(struct nand_chip *chip)
+@@ -76,6 +97,11 @@ static int hynix_nand_init(struct nand_chip *chip)
  	else
  		chip->bbt_options |= NAND_BBT_SCAN2NDPAGE;
  

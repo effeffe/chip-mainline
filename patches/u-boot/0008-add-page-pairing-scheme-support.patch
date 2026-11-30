@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:07:00 +0000
-Subject: [PATCH 07/13] mtd: Add page pairing scheme support
+Date: Fri, 27 Nov 2026 18:08:00 +0000
+Subject: [PATCH 08/14] mtd: Add page pairing scheme support
 
 In an MLC NAND each cell stores two bits, and the two pages that share
 a set of cells are programmed one after the other. Linux describes
