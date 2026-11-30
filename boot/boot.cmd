@@ -4,6 +4,10 @@
 # U-Boot's bootcmd has already run "ubi part UBI" and "ubifsmount ubi0:rootfs"
 # when it sources this script (see configs/u-boot/nand-boot.config).
 #
+# The UBI partition runs in SLC mode: the device tree marks rootfs with
+# "slc-mode", and CHIP_defconfig reads it the same way. For the plain MLC
+# opt-in use boot-mlc.cmd instead, with a U-Boot built with nand-boot-mlc.
+#
 # After editing, rebuild the binary script on the CHIP:
 #   mkimage -A arm -T script -C none -n "CHIP NAND boot" -d /boot/boot.cmd /boot/boot.scr
 

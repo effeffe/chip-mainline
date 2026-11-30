@@ -23,27 +23,28 @@ default 680 entries of eccpos[].
 
 Enable the 'mtd' and 'mtdparts' commands with NextThing Co.'s
 partition layout: spl, spl-backup, uboot and env (4 MiB each), then
-UBI. UBI and UBIFS support come with CMD_UBI's default, so U-Boot can
-load the kernel and device tree from a UBIFS on the UBI partition.
-The environment stays in ENV_IS_NOWHERE.
+UBI. The UBI partition is read in SLC mode ("slc" suffix), as Linux
+uses it with "slc-mode" in its device tree: UBI is only safe on MLC
+NAND when each pair of pages holds a single page of data. UBI and
+UBIFS support come with CMD_UBI's default, so U-Boot can load the
+kernel and device tree from a UBIFS on that partition. The
+environment stays in ENV_IS_NOWHERE.
 
 Assisted-by: LLM
 ---
 Hello there,
 
 tested on a CHIP with the Hynix NAND, booting Arch Linux ARM from
-UBIFS on the whole NAND (plain MLC for now): BootROM, SPL and U-Boot
-from NAND, then the kernel and DTB from UBIFS.
-
-For the SLC mode the partition will become "-(UBI)slc" (or
-"slc-mode" in the device tree); I'm testing that next, so this
-defconfig isn't final yet.
+NAND on its own: BootROM, SPL and U-Boot from NAND, then the kernel
+and DTB from a UBIFS that Linux wrote in SLC mode. It also worked
+with the plain MLC layout ("-(UBI)" without the suffix), which I keep
+as a local option.
 
  configs/CHIP_defconfig |   12 ++++++++++++
  1 file changed, 12 insertions(+)
 
 diff --git a/configs/CHIP_defconfig b/configs/CHIP_defconfig
-index 70d2cfa563d..652cff566da 100644
+index 70d2cfa563d..fb6a714d346 100644
 --- a/configs/CHIP_defconfig
 +++ b/configs/CHIP_defconfig
 @@ -8,11 +8,23 @@ CONFIG_VIDEO_COMPOSITE=y
@@ -53,7 +54,7 @@ index 70d2cfa563d..652cff566da 100644
 +CONFIG_CMD_MTD=y
 +CONFIG_CMD_MTDPARTS=y
 +CONFIG_MTDIDS_DEFAULT="nand0=sunxi-nand.0"
-+CONFIG_MTDPARTS_DEFAULT="mtdparts=sunxi-nand.0:4m(spl),4m(spl-backup),4m(uboot),4m(env),-(UBI)"
++CONFIG_MTDPARTS_DEFAULT="mtdparts=sunxi-nand.0:4m(spl),4m(spl-backup),4m(uboot),4m(env),-(UBI)slc"
  CONFIG_DFU_RAM=y
  CONFIG_SYS_I2C_MVTWSI=y
  CONFIG_SYS_I2C_SLAVE=0x7f

@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:05:00 +0000
+Subject: [PATCH 5/5] LOCAL: ubi: Add an opt-in to attach plain MLC
+
+UBI refuses to attach MLC NAND unless the partition runs in SLC
+mode, because UBI and UBIFS have no protection against paired-page
+corruption: a power cut while an upper page is programmed can destroy
+the data in its lower page, which was written earlier.
+
+On the NextThing Co. CHIP the root filesystem runs in SLC mode by
+default (4 GiB). Keep plain MLC (the full 8 GiB) available as an
+explicit opt-in: a new ubi.allow_mlc parameter, off by default. Without
+it nothing changes and UBI refuses plain MLC partitions as before;
+with ubi.allow_mlc=1 it attaches them and prints a warning. Using the
+MLC layout also needs the partition table overridden on the command
+line (mtdparts= without "slc"), since the device tree puts the
+partition in SLC mode.
+
+Not for upstream.
+
+Assisted-by: LLM
+---
+Hello there,
+
+this used to be the 2022 change I carried on 5.15 for the same board,
+which always attached MLC. Now it's opt-in, so the default behaves
+like upstream. On the board, with this version and no parameter,
+/sys/module/ubi/parameters/allow_mlc reads N and the SLC root
+attaches as before. The plain MLC layout attached and ran from NAND
+with the earlier always-on version; the refusal path is upstream's
+code, unchanged, and I haven't booted the MLC layout with this
+version.
+
+ drivers/mtd/ubi/build.c |   15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/mtd/ubi/build.c b/drivers/mtd/ubi/build.c
+index 910e6b0ff5e..2b09aa5cda4 100644
+--- a/drivers/mtd/ubi/build.c
++++ b/drivers/mtd/ubi/build.c
+@@ -78,6 +78,11 @@ static struct mtd_dev_param mtd_dev_param[UBI_MAX_DEVICES];
+ static bool fm_autoconvert;
+ static bool fm_debug;
+ #endif
++/*
++ * LOCAL: attach MLC NAND partitions that are not in SLC mode. Off by default,
++ * and unsafe: there is no paired-page protection.
++ */
++static bool allow_mlc;
+ 
+ /* Slab cache for wear-leveling entries */
+ struct kmem_cache *ubi_wl_entry_slab;
+@@ -910,9 +915,13 @@ int ubi_attach_mtd_dev(struct mtd_info *mtd, int ubi_num,
+ 	 */
+ 	if (mtd->type == MTD_MLCNANDFLASH &&
+ 	    !(mtd->flags & MTD_SLC_ON_MLC_EMULATION)) {
+-		pr_err("ubi: refuse attaching mtd%d - MLC NAND is not supported\n",
++		if (!allow_mlc) {
++			pr_err("ubi: refuse attaching mtd%d - MLC NAND is not supported\n",
++				mtd->index);
++			return -EINVAL;
++		}
++		pr_warn("ubi: mtd%d is MLC NAND, attaching it anyway (allow_mlc=1): a power cut can corrupt data written earlier\n",
+ 			mtd->index);
+-		return -EINVAL;
+ 	}
+ 
+ 	/* UBI cannot work on flashes with zero erasesize. */
+@@ -1620,6 +1629,8 @@ MODULE_PARM_DESC(mtd, "MTD devices to attach. Parameter format: mtd=<name|num|pa
+ 		      "Example 4: mtd=/dev/mtd1,0,0,5 - attach MTD device /dev/mtd1 to UBI 5 and using default values for the other fields.\n"
+ 		      "example 5: mtd=1,0,0,5 mtd=2,0,0,6,1 - attach MTD device /dev/mtd1 to UBI 5 and disable fastmap; attach MTD device /dev/mtd2 to UBI 6 and enable fastmap.(only works when fastmap is enabled and fm_autoconvert=Y).\n"
+ 		      "Example 6: mtd=/dev/mtd0,0,0,0,0,0,256 mtd=/dev/mtd1,0,0,0,0,0,4096 - attach MTD device /dev/mtd0 with wear-leveling threshold 256, and MTD device /dev/mtd1 with threshold 4096.\n");
++module_param(allow_mlc, bool, 0444);
++MODULE_PARM_DESC(allow_mlc, "Attach MLC NAND partitions that are not in SLC mode (unsafe: no paired-page protection, a power cut can corrupt data written earlier).");
+ #ifdef CONFIG_MTD_UBI_FASTMAP
+ module_param(fm_autoconvert, bool, 0644);
+ MODULE_PARM_DESC(fm_autoconvert, "Set this parameter to enable fastmap automatically on images without a fastmap.");
+-- 
+2.56.1
+

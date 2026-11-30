@@ -14,6 +14,13 @@ and describe the partition layout NextThing Co. used, which their
 flashing tools and images expect: two copies of the SPL, U-Boot, the
 U-Boot environment (4 MiB each), then the root filesystem.
 
+Put the root filesystem partition in SLC mode. UBI refuses plain MLC
+partitions, because a power cut while an upper page is programmed can
+corrupt the data already in its lower page; in SLC mode only the
+first page of each pair is used, at half the capacity (4088 MiB on
+the Hynix part). The chip drivers provide the "distance 3" pairing
+scheme that this needs for both parts.
+
 Use "nand-ecc-maximize" rather than a fixed ECC strength. The ID
 tables disagree about the Hynix part (Linux lists 40 bits per 1 KiB,
 U-Boot 56), and the data NextThing Co. wrote uses 56 bits, which is
@@ -28,22 +35,23 @@ Hello there,
 
 tested on a CHIP with the Hynix NAND: the chip and its 8 factory bad
 blocks are found, ecc_strength is 56 with 1024-byte steps, and Arch
-Linux ARM runs from UBIFS on the rootfs partition.
+Linux ARM runs from UBIFS on the rootfs partition in SLC mode, booted
+from NAND by U-Boot, which reads the same partition in SLC mode. Next
+to MLC on the same system, SLC mode corrected about 22 times fewer
+bitflips during boot, mounted UBIFS in 1.6 s instead of 5.3 s and
+wrote about 20% faster.
 
-This isn't ready for upstream as it is. The rootfs partition is still
-plain MLC, which UBI rightly refuses without a local patch (the last
-patch here). The plan is "slc-mode" on that partition, which I'm
-testing next. An on-flash bad block table would also save about 6 s
-of scanning at every boot.
+An on-flash bad block table would also save about 6 s of scanning at
+every boot; that's for a later patch.
 
- arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts |   50 +++++++++++++++++++++++++
- 1 file changed, 50 insertions(+)
+ arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts |   53 +++++++++++++++++++++++++
+ 1 file changed, 53 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
-index 8b4ccdfc068..d7d8af4a10b 100644
+index 8b4ccdfc068..d8dce75b0a3 100644
 --- a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
 +++ b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
-@@ -165,6 +165,56 @@
+@@ -165,6 +165,59 @@
  	status = "okay";
  };
  
@@ -51,8 +59,10 @@ index 8b4ccdfc068..d7d8af4a10b 100644
 + * The CHIP shipped with an 8 GiB Hynix H27UCG8T2ETR-BC or a 4 GiB Toshiba
 + * TC58TEG5DCLTA00 MLC NAND. "nand-ecc-maximize" gives 56 bits per 1 KiB on
 + * the Hynix (what the NTC images use) and 40 bits on the Toshiba; U-Boot
-+ * computes the same. Scrambling comes from the chip drivers. The layout is
-+ * the NTC one, so stock images and tools keep working.
++ * computes the same. Scrambling and the page pairing come from the chip
++ * drivers. The partitions are the NTC layout. rootfs runs in SLC mode, using
++ * only the first page of each pair (half the size), which is what UBI needs
++ * on MLC NAND.
 + */
 +&nfc {
 +	pinctrl-names = "default";
@@ -92,6 +102,7 @@ index 8b4ccdfc068..d7d8af4a10b 100644
 +			partition@1000000 {
 +				label = "rootfs";
 +				reg = <0x0 0x1000000 0x1 0xff000000>;
++				slc-mode;
 +			};
 +		};
 +	};

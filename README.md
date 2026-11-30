@@ -9,9 +9,10 @@ MLC NAND, booting on its own with no FEL and no USB stick.
 The whole story, in the order it happened, is in the blog post
 [Mainline U-Boot, Linux 7.3 and Arch Linux ARM on the NTC CHIP's MLC NAND](https://effeffe.github.io/blog/2026/ntc-chip-mainline-arch-linux-arm-nand/).
 
-**Work in progress.** The NAND can run in plain MLC mode (the full 8 GiB,
-no protection for paired pages) or in SLC mode (4 GiB, only the lower page
-of each pair is used). Both boot; the board currently runs in SLC mode.
+**Work in progress.** The UBI partition runs in SLC mode by default: only
+the first page of each pair is used, so 4 GiB on the 8 GiB Hynix NAND, and no
+paired-page corruption on power loss. Plain MLC (the full 8 GiB, without that
+protection) stays available as an explicit opt-in, see below.
 
 ## Boot chain
 
@@ -35,9 +36,10 @@ Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
   WiFi (`r8723bs`, with the fix in `patches/linux`);
 - U-Boot's SLC partitions, read-only: page mapping, bad blocks, read-only UBI
   attach;
-- SLC mode end to end: Linux formats and writes the UBI in SLC mode
-  (`mtdparts=...-(rootfs)slc` on the command line), and U-Boot boots from it
-  (`configs/u-boot/nand-boot-slc.config`, `boot/boot-slc.cmd`).
+- SLC mode end to end: Linux formats and writes the UBI in SLC mode, and
+  U-Boot boots the board from it;
+- plain MLC, the opt-in: Linux and U-Boot both ran from a UBI on the whole
+  MLC partition.
 
 MLC and SLC on the same system (128 MiB of random data, cold cache for the
 read):
@@ -67,10 +69,10 @@ Not tested yet, or known problems:
 | Path                | What                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `patches/u-boot/`   | 13 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
-| `patches/linux/`    | 5 patches on Linux v7.3.6: board DT (I2C1, LED, NAND), the `r8723bs` fix, and a `LOCAL` UBI patch for plain MLC. |
-| `configs/u-boot/`   | U-Boot config fragments: `nand-boot` and `nand-boot-slc` (boot from UBIFS, MLC or SLC), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
+| `patches/linux/`    | 5 patches on Linux v7.3.6: board DT (I2C1, LED, NAND in SLC mode), the `r8723bs` fix, and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
+| `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
 | `configs/linux/`    | The one change on top of Arch Linux ARM's kernel configuration.                                             |
-| `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (MLC) and `boot-slc.cmd` (SLC).          |
+| `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in).   |
 | `scripts/`          | Build, FEL, fastboot-console, NAND backup and NAND image scripts.                                           |
 | `tools/nand/`       | Helpers for raw NAND dumps: descrambling, UBI headers, page maps, pairing checks.                           |
 | `brom/`             | Notes on the R8 BootROM, and the Ghidra and Python scripts used to analyse it (not the dump itself).        |
@@ -117,8 +119,8 @@ make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- O=build-chip olddefconfig
 make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- O=build-chip -j$(nproc) zImage modules dtbs
 ```
 
-The last patch (`LOCAL: ubi: ...`) is only needed for plain MLC; leave it out
-for SLC mode.
+The last patch (`LOCAL: ubi: ...`) only adds the `ubi.allow_mlc` opt-in for
+plain MLC; without that parameter UBI behaves exactly as upstream.
 
 ## Putting it on the NAND
 
@@ -127,8 +129,9 @@ for SLC mode.
 NextThing Co.'s stock image can be flashed back with `scripts/flash-stock.sh`.
 
 1. Root filesystem. Boot Arch Linux ARM from a USB stick with the new kernel
-   (root on `/dev/sda1`), then format the UBI partition and copy the system
-   over:
+   and DTB (root on `/dev/sda1`). Check that `/proc/mtd` shows `rootfs` with a
+   2 MiB (`00200000`) erase size, which means SLC mode, then format the UBI
+   partition and copy the system over:
 
    ```sh
    ubiformat /dev/mtd4
@@ -173,26 +176,27 @@ NextThing Co.'s stock image can be flashed back with `scripts/flash-stock.sh`.
 
    Remove the FEL jumper and power-cycle.
 
-### SLC mode
+### Plain MLC (opt-in)
 
-The same steps, with three differences:
+The full 8 GiB, without protection against paired-page corruption: a power
+cut while a page is being written can damage data written earlier. Only for
+experiments. The same steps, with three differences:
 
-- boot the USB-stick system for step 1 with the SLC layout on the kernel
-  command line, and check that `/proc/mtd` shows `rootfs` with a 2 MiB
-  (`00200000`) erase size before formatting:
+- boot the USB-stick system for step 1 with the MLC layout and the UBI opt-in
+  on the kernel command line, and check that `/proc/mtd` shows `rootfs` with a
+  4 MiB (`00400000`) erase size before formatting:
 
   ```
-  mtdparts=1c03000.nand-controller:4m(SPL),4m(SPL.backup),4m(U-Boot),4m(env),-(rootfs)slc
+  mtdparts=1c03000.nand-controller:4m(SPL),4m(SPL.backup),4m(U-Boot),4m(env),-(rootfs) ubi.allow_mlc=1
   ```
 
-- use `boot/boot-slc.cmd` as `/boot/boot.cmd`, which passes the same
-  `mtdparts=`;
-- build U-Boot with `scripts/build-uboot.sh nand-boot-slc` and make the images
-  from `build-chip-nand-boot-slc`. Only the U-Boot block needs rewriting when
-  switching between MLC and SLC; the SPL is the same.
+- use `boot/boot-mlc.cmd` as `/boot/boot.cmd`, which passes the same;
+- build U-Boot with `scripts/build-uboot.sh nand-boot-mlc` and make the images
+  from `build-chip-nand-boot-mlc`.
 
-U-Boot and Linux must agree: a U-Boot built for MLC can't read an SLC UBI,
-and the other way round. The `LOCAL` UBI patch isn't needed in SLC mode.
+U-Boot and Linux must agree: a U-Boot built for SLC can't read an MLC UBI,
+and the other way round. Switching modes means a reformat, and rewriting only
+the U-Boot block: the SPL is the same.
 
 ## The BootROM
 

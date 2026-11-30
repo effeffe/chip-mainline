@@ -38,9 +38,11 @@ Hello there,
 
 tested on a CHIP with the Hynix NAND: all 128 SLC pages of a block
 read from the right MLC pages, reads cross partition boundaries
-correctly, bad blocks map through, and 'ubi part' attaches read-only.
-What isn't tested yet is booting from a UBI that Linux wrote in SLC
-mode: that's the next thing I'm doing on the board.
+correctly, and bad blocks map through. End to end, Linux 7.3.6
+formatted and filled the UBI partition in SLC mode (2 MiB
+eraseblocks, 2064384-byte LEBs), and U-Boot attaches that UBI
+read-only, loads the kernel and device tree from its UBIFS and boots
+the board from NAND.
 
  cmd/mtdparts.c                 |    7 ++
  drivers/mtd/mtdpart.c          |  176 ++++++++++++++++++++++++++++++++++++++++
