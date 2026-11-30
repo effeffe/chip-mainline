@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:01:00 +0000
+Subject: [PATCH 1/6] mtd: rawnand: hynix: Add H27UCG8T2ETR-BC timings
+
+The Hynix H27UCG8T2ETR-BC has no ONFI parameter page: it is matched by
+its ID, and nand_hynix.c only sets scrambling and its pairing scheme.
+Without timing information nand_choose_best_sdr_timings() falls back
+to ONFI SDR mode 0, a 100 ns cycle, although the chip's datasheet
+allows a 16 ns cycle. On the NextThing Co. CHIP, which boots from this
+chip, that made every NAND access several times slower than needed.
+
+Describe the chip's timings from its datasheet (rev 1.0, Aug. 2013):
+table 2-7 (AC characteristics) and table 2-5 (program/erase times).
+The datasheet doesn't give tCEA, tCEH, tFEAT and tITC, so those are
+the ONFI mode 5 values, and tCCS is the datasheet's tWHR2 (WE# high to
+RE# low for random data out). The timings are passed as specific
+timings, so the controller driver can check them and fall back to a
+slower ONFI mode if it can't meet them.
+
+The datasheet values are used, rather than the closest ONFI mode,
+because no ONFI mode fits the chip exactly: mode 5 has a 15 ns CE#
+setup time where this chip needs 20 ns, and modes 4 and 5 assume
+tCHZ <= 30 ns where the chip allows itself 50 ns.
+
+On the CHIP's sunxi NAND controller the result is a 50 MHz NAND clock
+and a 40 ns read/write cycle: that controller times CE# setup with a
+single clock cycle, so the 20 ns tCS sets the clock.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on a CHIP (Allwinner R8) with this chip, the root filesystem on
+UBIFS in SLC mode. Against the mode 0 it got before:
+
+  NAND clock            ~13.6 MHz -> 50 MHz
+  bad block scan        8.1 s -> 4.0 s
+  UBIFS mount           at 12.4 s -> at 6.7 s
+  raw MTD read          5.2 MB/s -> 14.7 MB/s (2 MiB requests)
+  UBIFS write, fsync    3.8 MB/s -> 7.3 MB/s
+  UBIFS read            1.4 MB/s -> 9.4 MB/s (with bulk_read)
+
+Writes and reads compared identical, with no ECC failures and no
+increase in corrected bitflips. Before settling on the datasheet
+values I ran ONFI modes 0 to 5 through the same read and write tests
+on a spare block; all passed, mode 5 included, but mode 5 is outside
+the datasheet's tCS.
+
+ drivers/mtd/nand/raw/nand_hynix.c |   60 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 60 insertions(+)
+
+diff --git a/drivers/mtd/nand/raw/nand_hynix.c b/drivers/mtd/nand/raw/nand_hynix.c
+index 0510ceff591..02d4c750a63 100644
+--- a/drivers/mtd/nand/raw/nand_hynix.c
++++ b/drivers/mtd/nand/raw/nand_hynix.c
+@@ -685,12 +685,72 @@ h27ucg8t2atrbc_choose_interface_config(struct nand_chip *chip,
+ 	return nand_choose_best_sdr_timings(chip, iface, NULL);
+ }
+ 
++/*
++ * H27UCG8T2ETR-BC timings from its datasheet (rev 1.0, Aug. 2013): table 2-7
++ * (AC characteristics) and table 2-5 (program/erase). The chip has no ONFI
++ * parameter page, so without these it gets the slowest ONFI mode. The
++ * datasheet doesn't give tCEA, tCEH, tFEAT and tITC: those are the ONFI
++ * mode 5 values. tCCS is the datasheet's tWHR2 (WE# high to RE# low for
++ * random data out).
++ */
++static const struct nand_sdr_timings h27ucg8t2etrbc_sdr_timings = {
++	.tCCS_min = 200000,
++	.tR_max = 90000000,
++	.tPROG_max = 4000000000ULL,
++	.tBERS_max = 10000000000ULL,
++	.tADL_min = 200000,
++	.tALH_min = 3000,
++	.tALS_min = 6000,
++	.tAR_min = 10000,
++	.tCEA_max = 25000,
++	.tCEH_min = 20000,
++	.tCH_min = 5000,
++	.tCHZ_max = 50000,
++	.tCLH_min = 3000,
++	.tCLR_min = 10000,
++	.tCLS_min = 6000,
++	.tCOH_min = 15000,
++	.tCS_min = 20000,
++	.tDH_min = 2000,
++	.tDS_min = 6000,
++	.tFEAT_max = 1000000,
++	.tIR_min = 0,
++	.tITC_max = 1000000,
++	.tRC_min = 16000,
++	.tREA_max = 16000,
++	.tREH_min = 6000,
++	.tRHOH_min = 15000,
++	.tRHW_min = 100000,
++	.tRHZ_max = 100000,
++	.tRLOH_min = 5000,
++	.tRP_min = 8000,
++	.tRR_min = 20000,
++	.tRST_max = 500000000,
++	.tWB_max = 100000,
++	.tWC_min = 16000,
++	.tWH_min = 6000,
++	.tWHR_min = 80000,
++	.tWP_min = 8000,
++	.tWW_min = 100000,
++};
++
++static int
++h27ucg8t2etrbc_choose_interface_config(struct nand_chip *chip,
++				       struct nand_interface_config *iface)
++{
++	struct nand_sdr_timings sdr = h27ucg8t2etrbc_sdr_timings;
++
++	return nand_choose_best_sdr_timings(chip, iface, &sdr);
++}
++
+ static int h27ucg8t2etrbc_init(struct nand_chip *chip)
+ {
+ 	struct mtd_info *mtd = nand_to_mtd(chip);
+ 
+ 	chip->options |= NAND_NEED_SCRAMBLING;
+ 	mtd_set_pairing_scheme(mtd, &dist3_pairing_scheme);
++	chip->ops.choose_interface_config =
++		h27ucg8t2etrbc_choose_interface_config;
+ 
+ 	return 0;
+ }
+-- 
+2.56.1
+

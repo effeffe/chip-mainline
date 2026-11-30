@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:04:00 +0000
-Subject: [PATCH 4/5] staging: rtl8723bs: Fix NULL pForcedDataRate use
+Date: Fri, 27 Nov 2026 18:02:00 +0000
+Subject: [PATCH 2/6] staging: rtl8723bs: Fix NULL pForcedDataRate use
 
 Commit 2647d2110633 ("staging: rtl8723bs: remove unused ForcedDataRate
 from hal_com_data") removed the ForcedDataRate field and the

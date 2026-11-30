@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:02:00 +0000
-Subject: [PATCH 2/5] ARM: dts: sun5i: chip: Use heartbeat on the LED
+Date: Fri, 27 Nov 2026 18:04:00 +0000
+Subject: [PATCH 4/6] ARM: dts: sun5i: chip: Use heartbeat on the LED
 
 The white status LED of the NextThing Co. CHIP is driven by GPIO2 of
 the AXP209 PMIC and is simply switched on at boot. NextThing Co.'s

@@ -11,7 +11,7 @@
 # After editing, rebuild the binary script on the CHIP:
 #   mkimage -A arm -T script -C none -n "CHIP NAND boot" -d /boot/boot.cmd /boot/boot.scr
 
-setenv bootargs console=ttyS0,115200 ubi.mtd=rootfs root=ubi0:rootfs rootfstype=ubifs rw
+setenv bootargs console=ttyS0,115200 ubi.mtd=rootfs root=ubi0:rootfs rootfstype=ubifs rootflags=bulk_read rw
 
 ubifsload ${kernel_addr_r} /boot/zImage-7.3.6-chip
 ubifsload ${fdt_addr_r} /boot/dtbs/sun5i-r8-chip-7.3.6.dtb

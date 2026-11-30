@@ -39,10 +39,12 @@ Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
 - SLC mode end to end: Linux formats and writes the UBI in SLC mode, and
   U-Boot boots the board from it;
 - plain MLC, the opt-in: Linux and U-Boot both ran from a UBI on the whole
-  MLC partition.
+  MLC partition;
+- NAND bus timings from the chip's datasheet (Linux): 50 MHz controller
+  clock instead of ONFI mode 0, and UBIFS mounted with `bulk_read`.
 
-MLC and SLC on the same system (128 MiB of random data, cold cache for the
-read):
+MLC and SLC on the same system, both still at ONFI mode 0 (128 MiB of random
+data, cold cache for the read):
 
 |                                   | MLC          | SLC          |
 | --------------------------------- | ------------ | ------------ |
@@ -52,6 +54,21 @@ read):
 | Write (`fsync`)                   | 3.1 MB/s     | 3.8 MB/s     |
 | Read                              | 1.4 MB/s     | 1.4 MB/s     |
 | Bitflips corrected during boot    | 661 815      | 29 541       |
+
+SLC with the datasheet timings and `bulk_read`, against SLC at mode 0:
+
+|                              | SLC, mode 0     | SLC, datasheet timings |
+| ---------------------------- | --------------- | ---------------------- |
+| NAND controller clock        | ~13.6 MHz       | 50 MHz                 |
+| Bad-block scan done          | 8.1 s           | 4.0 s                  |
+| UBIFS mounted                | 12.4 s          | 6.7 s                  |
+| Kernel + userspace boot      | 13.9 + 56.7 s   | 7.3 + 46.7 s           |
+| Write (`fsync`)              | 3.8 MB/s        | 7.3 MB/s               |
+| Read                         | 1.4 MB/s        | 9.4 MB/s               |
+
+On this controller CE# setup takes one clock, so the chip's 20 ns tCS sets
+the clock at 50 MHz (a 40 ns read/write cycle). ONFI mode 5 would run it at
+66.7 MHz, about 20% faster, but outside the datasheet.
 
 Not tested yet, or known problems:
 
@@ -69,12 +86,12 @@ Not tested yet, or known problems:
 | Path                | What                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `patches/u-boot/`   | 13 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
-| `patches/linux/`    | 5 patches on Linux v7.3.6: board DT (I2C1, LED, NAND in SLC mode), the `r8723bs` fix, and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
+| `patches/linux/`    | 6 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode), and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
 | `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
 | `configs/linux/`    | The one change on top of Arch Linux ARM's kernel configuration.                                             |
 | `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in).   |
 | `scripts/`          | Build, FEL, fastboot-console, NAND backup and NAND image scripts.                                           |
-| `tools/nand/`       | Helpers for raw NAND dumps: descrambling, UBI headers, page maps, pairing checks.                           |
+| `tools/nand/`       | Helpers for raw NAND dumps (descrambling, UBI headers, page maps, pairing checks) and the speed tests: `nandtest.sh` (raw reads), `nandwtest.sh` (raw write on the unused `env` block), `rootfs-test.sh` (UBIFS). |
 | `brom/`             | Notes on the R8 BootROM, and the Ghidra and Python scripts used to analyse it (not the dump itself).        |
 
 The patches are drafts without `Signed-off-by:`; `git am -s` adds yours.

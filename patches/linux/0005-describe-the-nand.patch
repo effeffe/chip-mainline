@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:03:00 +0000
-Subject: [PATCH 3/5] ARM: dts: sun5i: chip: Describe the NAND
+Date: Fri, 27 Nov 2026 18:05:00 +0000
+Subject: [PATCH 5/6] ARM: dts: sun5i: chip: Describe the NAND
 
 The NextThing Co. CHIP has an MLC NAND as its only built-in storage:
 an 8 GiB Hynix H27UCG8T2ETR-BC, or a 4 GiB Toshiba TC58TEG5DCLTA00 on
