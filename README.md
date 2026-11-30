@@ -9,9 +9,9 @@ MLC NAND, booting on its own with no FEL and no USB stick.
 The whole story, in the order it happened, is in the blog post
 [Mainline U-Boot, Linux 7.3 and Arch Linux ARM on the NTC CHIP's MLC NAND](https://effeffe.github.io/blog/2026/ntc-chip-mainline-arch-linux-arm-nand/).
 
-**Work in progress.** The NAND currently runs in plain MLC mode (the full
-8 GiB, no protection for paired pages). SLC mode is the next step and isn't
-tested yet.
+**Work in progress.** The NAND can run in plain MLC mode (the full 8 GiB,
+no protection for paired pages) or in SLC mode (4 GiB, only the lower page
+of each pair is used). Both boot; the board currently runs in SLC mode.
 
 ## Boot chain
 
@@ -34,11 +34,25 @@ Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
 - Linux 7.3.6: NAND, UBI and UBIFS (lzo), USB host, I2C, the status LED,
   WiFi (`r8723bs`, with the fix in `patches/linux`);
 - U-Boot's SLC partitions, read-only: page mapping, bad blocks, read-only UBI
-  attach.
+  attach;
+- SLC mode end to end: Linux formats and writes the UBI in SLC mode
+  (`mtdparts=...-(rootfs)slc` on the command line), and U-Boot boots from it
+  (`configs/u-boot/nand-boot-slc.config`, `boot/boot-slc.cmd`).
+
+MLC and SLC on the same system (128 MiB of random data, cold cache for the
+read):
+
+|                                   | MLC          | SLC          |
+| --------------------------------- | ------------ | ------------ |
+| Filesystem size                   | 7.3 GiB      | 3.6 GiB      |
+| UBIFS mount                       | 5.3 s        | 1.6 s        |
+| Kernel + userspace boot           | 18.1 + 57.0 s | 13.9 + 56.7 s |
+| Write (`fsync`)                   | 3.1 MB/s     | 3.8 MB/s     |
+| Read                              | 1.4 MB/s     | 1.4 MB/s     |
+| Bitflips corrected during boot    | 661 815      | 29 541       |
 
 Not tested yet, or known problems:
 
-- **SLC mode end to end** (Linux writes, U-Boot boots from it): next.
 - **Warm reboot from Linux sometimes hangs** in the kernel's NAND bad-block
   scan. Cold boots always work.
 - `reset` from the U-Boot prompt with the watchdog fix: not run repeatedly
@@ -54,9 +68,9 @@ Not tested yet, or known problems:
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `patches/u-boot/`   | 13 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
 | `patches/linux/`    | 5 patches on Linux v7.3.6: board DT (I2C1, LED, NAND), the `r8723bs` fix, and a `LOCAL` UBI patch for plain MLC. |
-| `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
+| `configs/u-boot/`   | U-Boot config fragments: `nand-boot` and `nand-boot-slc` (boot from UBIFS, MLC or SLC), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
 | `configs/linux/`    | The one change on top of Arch Linux ARM's kernel configuration.                                             |
-| `boot/boot.cmd`     | The boot script U-Boot runs from the root filesystem.                                                       |
+| `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (MLC) and `boot-slc.cmd` (SLC).          |
 | `scripts/`          | Build, FEL, fastboot-console, NAND backup and NAND image scripts.                                           |
 | `tools/nand/`       | Helpers for raw NAND dumps: descrambling, UBI headers, page maps, pairing checks.                           |
 | `brom/`             | Notes on the R8 BootROM, and the Ghidra and Python scripts used to analyse it (not the dump itself).        |
@@ -158,6 +172,27 @@ NextThing Co.'s stock image can be flashed back with `scripts/flash-stock.sh`.
    ```
 
    Remove the FEL jumper and power-cycle.
+
+### SLC mode
+
+The same steps, with three differences:
+
+- boot the USB-stick system for step 1 with the SLC layout on the kernel
+  command line, and check that `/proc/mtd` shows `rootfs` with a 2 MiB
+  (`00200000`) erase size before formatting:
+
+  ```
+  mtdparts=1c03000.nand-controller:4m(SPL),4m(SPL.backup),4m(U-Boot),4m(env),-(rootfs)slc
+  ```
+
+- use `boot/boot-slc.cmd` as `/boot/boot.cmd`, which passes the same
+  `mtdparts=`;
+- build U-Boot with `scripts/build-uboot.sh nand-boot-slc` and make the images
+  from `build-chip-nand-boot-slc`. Only the U-Boot block needs rewriting when
+  switching between MLC and SLC; the SPL is the same.
+
+U-Boot and Linux must agree: a U-Boot built for MLC can't read an SLC UBI,
+and the other way round. The `LOCAL` UBI patch isn't needed in SLC mode.
 
 ## The BootROM
 
