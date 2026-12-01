@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:03:00 +0000
-Subject: [PATCH 03/14] mtd: rawnand: sunxi: Set nsectors before use
+Subject: [PATCH 03/15] mtd: rawnand: sunxi: Set nsectors before use
 
 sunxi_nand_hw_syndrome_ecc_ctrl_init() checks that every ECC step has
 the same user data length, so that NAND_ECC_HW_SYNDROME can refuse a

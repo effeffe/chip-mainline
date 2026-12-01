@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:03:00 +0000
-Subject: [PATCH 3/6] ARM: dts: sun5i: chip: Enable I2C1
+Subject: [PATCH 3/7] ARM: dts: sun5i: chip: Enable I2C1
 
 TWI1 is routed to the U13 expansion header of the NextThing Co. CHIP,
 and NextThing Co.'s own device tree enabled it, so add-on boards and

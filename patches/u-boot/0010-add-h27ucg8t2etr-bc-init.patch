@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:10:00 +0000
-Subject: [PATCH 10/14] mtd: rawnand: hynix: Add H27UCG8T2ETR-BC init
+Subject: [PATCH 10/15] mtd: rawnand: hynix: Add H27UCG8T2ETR-BC init
 
 The Hynix H27UCG8T2ETR-BC is the 8 GiB MLC NAND of the NextThing Co.
 CHIP. Like Linux, set NAND_NEED_SCRAMBLING for it (MLC cells need

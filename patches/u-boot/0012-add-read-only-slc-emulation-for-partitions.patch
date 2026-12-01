@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:12:00 +0000
-Subject: [PATCH 12/14] mtd: Add read-only SLC emulation for partitions
+Subject: [PATCH 12/15] mtd: Add read-only SLC emulation for partitions
 
 UBI and UBIFS are only safe on an MLC NAND when the partition runs in
 SLC mode: only the first page of each pair is used, so programming a

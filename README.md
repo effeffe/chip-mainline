@@ -44,7 +44,10 @@ Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
   clock instead of ONFI mode 0, and UBIFS mounted with `bulk_read`;
 - the same 50 MHz in U-Boot (ONFI mode 4 instead of mode 1, with EDO
   decided from the real clock), and no more probing for the HDMI
-  controller the R8 doesn't have.
+  controller the R8 doesn't have;
+- a bad block table on flash, shared by U-Boot and Linux, and UBI fastmap:
+  neither reads every block at boot any more, and the UBI keeps 28 blocks
+  for bad block handling instead of 72.
 
 MLC and SLC on the same system, both still at ONFI mode 0 (128 MiB of random
 data, cold cache for the read):
@@ -73,10 +76,39 @@ On this controller CE# setup takes one clock, so the chip's 20 ns tCS sets
 the clock at 50 MHz (a 40 ns read/write cycle). ONFI mode 5 would run it at
 66.7 MHz, about 20% faster, but outside the datasheet.
 
+The bad block table on flash and fastmap, against the scan at every boot
+(datasheet timings in both):
+
+|                                        | Scan, no fastmap | BBT on flash + fastmap |
+| -------------------------------------- | ---------------- | ---------------------- |
+| U-Boot: UBI attached                   | 3.9 s            | 0.6 s                  |
+| Linux: bad blocks known                | 4.0 s (scan)     | 2.0 s (table read)     |
+| Linux: UBI attached                    | 1.2 s            | 0.4 s                  |
+| Linux: UBIFS mounted                   | 6.7 s            | 4.0 s                  |
+| PEBs reserved for bad blocks           | 72               | 28                     |
+| UBIFS size                             | 3839 MiB         | 3913 MiB               |
+
+The reserve: in SLC mode UBI counts the whole chip in 2 MiB PEBs, twice its
+real blocks, so its default of 20 per 1024 kept 80 for a chip whose datasheet
+allows 40 bad blocks out of 2048; `ubi.mtd=rootfs,0,10,0,1` asks for 10 per
+1024. The table takes the last four blocks, which UBI then counts as bad.
+
+Moving an existing install to the table on flash means: back up the root
+filesystem, boot the new kernel from elsewhere (it writes the table, erasing
+those four blocks), reformat the UBI and restore, and flash the new U-Boot at
+the same time. The previous U-Boot, which still scans, can't attach the UBI
+any more: two of the four blocks still carry headers of the old UBI.
+
 Not tested yet, or known problems:
 
-- **Warm reboot from Linux sometimes hangs** in the kernel's NAND bad-block
-  scan. Cold boots always work.
+- **Linux sometimes hangs because its timer tick stops** (about once an hour
+  of reboot cycling; first seen as hangs in the NAND bad block scan at boot).
+  Timer interrupts stop while device interrupts go on, and the board freezes
+  once every task waits on a timer, with no lockup report. Under
+  investigation: the tick device is timer 0 of the sun4i timer block, whose
+  watchdog drops an enable written too soon after other writes. The SoC
+  watchdog recovers from it if armed, but on sun5i arming it from U-Boot
+  needs the interval written first and a pause before the enable.
 - `reset` from the U-Boot prompt with the watchdog fix: not run repeatedly
   yet.
 - The 4 GiB Toshiba TC58TEG5DCLTA00 NAND: compile-tested only.
@@ -88,10 +120,10 @@ Not tested yet, or known problems:
 
 | Path                | What                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `patches/u-boot/`   | 14 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
-| `patches/linux/`    | 6 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode), and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
+| `patches/u-boot/`   | 15 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
+| `patches/linux/`    | 7 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode, bad block table on flash), and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
 | `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
-| `configs/linux/`    | The one change on top of Arch Linux ARM's kernel configuration.                                             |
+| `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC built in, UBI fastmap).         |
 | `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in).   |
 | `scripts/`          | Build, FEL, fastboot-console, NAND backup and NAND image scripts.                                           |
 | `tools/nand/`       | Helpers for raw NAND dumps (descrambling, UBI headers, page maps, pairing checks) and the speed tests: `nandtest.sh` (raw reads), `nandwtest.sh` (raw write on the unused `env` block), `rootfs-test.sh` (UBIFS). |

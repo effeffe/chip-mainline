@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:06:00 +0000
-Subject: [PATCH 6/6] LOCAL: ubi: Add an opt-in to attach plain MLC
+Date: Fri, 27 Nov 2026 18:07:00 +0000
+Subject: [PATCH 7/7] LOCAL: ubi: Add an opt-in to attach plain MLC
 
 UBI refuses to attach MLC NAND unless the partition runs in SLC
 mode, because UBI and UBIFS have no protection against paired-page

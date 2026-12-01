@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:05:00 +0000
-Subject: [PATCH 05/14] mtd: rawnand: sunxi: Support nand-ecc-maximize
+Subject: [PATCH 05/15] mtd: rawnand: sunxi: Support nand-ecc-maximize
 
 The "nand-ecc-maximize" device tree property asks the NAND controller
 driver to use the strongest ECC that fits in the OOB area, instead of

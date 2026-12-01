@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:15:00 +0000
+Subject: [PATCH 15/15] arm: dts: sun5i-r8-chip: Keep the BBT on flash
+
+Add "nand-on-flash-bbt" to the CHIP's NAND, as in the Linux device
+tree. Without it every NAND probe rebuilds the bad block table by
+reading the bad block marker page of all 2048 eraseblocks, and U-Boot
+and Linux each keep their own idea of which blocks are bad.
+
+With it both use the table in the last blocks of the chip. The sunxi
+driver stores it without OOB markers. The NAND core reserves those
+blocks and reports them as bad, so the UBI partition that runs to the
+end of the chip keeps its layout and sees four more bad blocks.
+
+When no table is found the NAND core writes one during probe, which is
+why the patch that enabled the controller left this out: the first
+probe erases those blocks. Linux writes the same table when its device
+tree has the property; whichever boots first creates it.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on the 8 GiB Hynix part with a table written by Linux 7.3.6:
+U-Boot finds it, attaches the UBI read-only (12 bad PEBs, as in Linux)
+and boots. The previous U-Boot, which scanned instead, refused that UBI
+after the reformat: two of the reserved blocks still held headers of
+the old UBI ("bad image sequence number"), so a table on flash has to
+be enabled on both sides at once.
+
+ arch/arm/dts/sun5i-r8-chip-u-boot.dtsi |    9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi b/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+index 1ac4fd44e46..408fac59faf 100644
+--- a/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
++++ b/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+@@ -13,9 +13,11 @@
+  * on the Hynix part (56 bits in U-Boot, 40 in Linux), while the Linux sunxi
+  * driver computes the same maximum, so both see the same layout.
+  *
+- * No "nand-on-flash-bbt" for now: when no table is found, the NAND core
+- * writes one to the last blocks during probe. Add it back only after a
+- * full raw backup of the NAND exists.
++ * "nand-on-flash-bbt", as in the Linux DT: the bad block table lives in the
++ * last blocks of the chip instead of being rebuilt by reading every block at
++ * each probe. When no table is found, the NAND core writes one there during
++ * probe, so those blocks must not hold anything else (they show up as bad
++ * blocks to UBI).
+  */
+ 
+ #include "sunxi-u-boot.dtsi"
+@@ -30,5 +32,6 @@
+ 		allwinner,rb = <0>;
+ 		nand-ecc-mode = "hw";
+ 		nand-ecc-maximize;
++		nand-on-flash-bbt;
+ 	};
+ };
+-- 
+2.56.1
+

@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:06:00 +0000
+Subject: [PATCH 6/7] ARM: dts: sun5i: chip: Keep the BBT on flash
+
+Without "nand-on-flash-bbt" the NAND core rebuilds the bad block table
+at every boot, reading the bad block marker page of every eraseblock:
+2048 pages with their OOB on the CHIP's 8 GiB Hynix NAND, about 2 s at
+the datasheet timings and 8 s at ONFI mode 0.
+
+Keep the table on flash instead. The sunxi driver stores it without OOB
+markers (NAND_BBT_NO_OOB), since the OOB area belongs to the ECC, in the
+last blocks of the chip. The NAND core reserves those blocks and
+reports them as bad, so the partition that runs to the end of the chip
+needs no new layout: UBI just counts four more bad blocks there, and
+the same description still works on the 4 GiB Toshiba part.
+
+The first boot with this change writes the table into those blocks and
+erases whatever they held, so a UBI with data there has to be
+reformatted. U-Boot gets the same property in its CHIP device tree, so
+both read and maintain one table.
+
+Assisted-by: LLM
+---
+Hello there,
+
+tested on the 8 GiB Hynix part: the first boot wrote the table ("Bad
+block table written to 0x0001ffc00000" and the mirror at
+0x0001ff800000), later boots find it at 1.97 s instead of finishing the
+scan at 4.0 s, and UBI on the rootfs partition reports 12 bad PEBs (8
+factory ones plus the 4 reserved table blocks). U-Boot, with the same
+property, reads the table Linux wrote.
+
+ arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts |    1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+index d8dce75b0a3..d806fdb86a3 100644
+--- a/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
++++ b/arch/arm/boot/dts/allwinner/sun5i-r8-chip.dts
+@@ -183,6 +183,7 @@
+ 		reg = <0>;
+ 		allwinner,rb = <0>;
+ 		nand-ecc-maximize;
++		nand-on-flash-bbt;
+ 
+ 		partitions {
+ 			compatible = "fixed-partitions";
+-- 
+2.56.1
+

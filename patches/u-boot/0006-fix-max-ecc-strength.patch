@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:06:00 +0000
-Subject: [PATCH 06/14] mtd: rawnand: sunxi_spl: Fix max ECC strength
+Subject: [PATCH 06/15] mtd: rawnand: sunxi_spl: Fix max ECC strength
 
 The SPL NAND driver finds the ECC configuration of a page by trying
 strengths until a read decodes, and nand_max_ecc_strength() gives the
