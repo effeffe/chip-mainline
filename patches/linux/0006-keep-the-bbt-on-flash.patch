@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:06:00 +0000
-Subject: [PATCH 6/7] ARM: dts: sun5i: chip: Keep the BBT on flash
+Subject: [PATCH 6/8] ARM: dts: sun5i: chip: Keep the BBT on flash
 
 Without "nand-on-flash-bbt" the NAND core rebuilds the bad block table
 at every boot, reading the bad block marker page of every eraseblock:

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:09:00 +0000
-Subject: [PATCH 09/15] mtd: rawnand: Add the distance-3 pairing scheme
+Date: Fri, 27 Nov 2026 18:10:00 +0000
+Subject: [PATCH 10/16] mtd: rawnand: Add the distance-3 pairing scheme
 
 Many MLC NANDs pair page 0 with page 2, page 1 with page 4, and page
 2n - 1 with page 2n + 2 after that, up to the last pair (253, 255).

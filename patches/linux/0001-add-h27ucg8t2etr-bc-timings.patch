@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:01:00 +0000
-Subject: [PATCH 1/7] mtd: rawnand: hynix: Add H27UCG8T2ETR-BC timings
+Subject: [PATCH 1/8] mtd: rawnand: hynix: Add H27UCG8T2ETR-BC timings
 
 The Hynix H27UCG8T2ETR-BC has no ONFI parameter page: it is matched by
 its ID, and nand_hynix.c only sets scrambling and its pairing scheme.

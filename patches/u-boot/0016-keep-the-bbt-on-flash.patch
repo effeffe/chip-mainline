@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:15:00 +0000
-Subject: [PATCH 15/15] arm: dts: sun5i-r8-chip: Keep the BBT on flash
+Date: Fri, 27 Nov 2026 18:16:00 +0000
+Subject: [PATCH 16/16] arm: dts: sun5i-r8-chip: Keep the BBT on flash
 
 Add "nand-on-flash-bbt" to the CHIP's NAND, as in the Linux device
 tree. Without it every NAND probe rebuilds the bad block table by

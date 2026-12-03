@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:14:00 +0000
-Subject: [PATCH 14/15] configs: CHIP: Enable raw NAND and UBI
+Date: Fri, 27 Nov 2026 18:15:00 +0000
+Subject: [PATCH 15/16] configs: CHIP: Enable raw NAND and UBI
 
 With the NAND controller in the device tree, enable the MTD and raw
 NAND stack on the NextThing Co. CHIP: MTD, DM_MTD (the sunxi driver

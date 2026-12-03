@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:01:00 +0000
-Subject: [PATCH 01/15] mtd: rawnand: sunxi: Read ECC status before OOB
+Subject: [PATCH 01/16] mtd: rawnand: sunxi: Read ECC status before OOB
 
 sunxi_nfc_hw_ecc_read_chunk() runs the ECC read of one chunk, then
 transfers that chunk's ECC and user data bytes from the OOB area with

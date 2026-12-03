@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:04:00 +0000
-Subject: [PATCH 04/15] mtd: rawnand: sunxi: Check ECC layout bounds
+Subject: [PATCH 04/16] mtd: rawnand: sunxi: Check ECC layout bounds
 
 sunxi_nand_hw_common_ecc_ctrl_init() describes the OOB layout in a
 struct nand_ecclayout: one eccpos[] entry for every ECC byte of every

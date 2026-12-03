@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:07:00 +0000
-Subject: [PATCH 07/15] watchdog: sunxi: Keep re-arming until reset
+Subject: [PATCH 07/16] watchdog: sunxi: Keep re-arming until reset
 
 sunxi_wdt_expire_now() arms the watchdog with its shortest timeout
 (0.5 s), waits 500 ms and returns. On sun5i the watchdog sometimes

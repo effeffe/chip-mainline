@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:16:00 +0000
-Subject: [PATCH 0/15] NAND boot and SLC emulation for the NextThing Co. CHIP
+Date: Fri, 27 Nov 2026 18:17:00 +0000
+Subject: [PATCH 0/16] NAND boot and SLC emulation for the NextThing Co. CHIP
 
 Hello there,
 
@@ -16,7 +16,8 @@ recognized; the SPL could no longer pick an ECC strength above 16
 bits on 16 KiB pages; the ECC layout arrays could overflow silently;
 an uninitialized loop bound in the syndrome ECC init; EDO chosen from
 the timing mode instead of the clock the controller really runs at;
-and the sunxi watchdog reset that sometimes doesn't fire on sun5i.
+and two sun5i watchdog problems: the reset that sometimes doesn't
+fire, and 'wdt start' that never arms it.
 
 Then "nand-ecc-maximize" for the sunxi driver, page pairing schemes
 and the "distance 3" scheme, the setup of the two MLC chips the CHIP
@@ -30,21 +31,22 @@ Linux and read by U-Boot, but the H6/H616 case of "nand-ecc-maximize"
 still needs to follow Linux 7.3 (see patch 5), and the Toshiba NAND
 hasn't been tested on hardware.
 
-  01/15 mtd: rawnand: sunxi: Read ECC status before OOB
-  02/15 mtd: rawnand: sunxi: Base EDO on the real clock
-  03/15 mtd: rawnand: sunxi: Set nsectors before use
-  04/15 mtd: rawnand: sunxi: Check ECC layout bounds
-  05/15 mtd: rawnand: sunxi: Support nand-ecc-maximize
-  06/15 mtd: rawnand: sunxi_spl: Fix max ECC strength
-  07/15 watchdog: sunxi: Keep re-arming until reset
-  08/15 mtd: Add page pairing scheme support
-  09/15 mtd: rawnand: Add the distance-3 pairing scheme
-  10/15 mtd: rawnand: hynix: Add H27UCG8T2ETR-BC init
-  11/15 mtd: rawnand: toshiba: Add TC58TEG5DCLTA00 init
-  12/15 mtd: Add read-only SLC emulation for partitions
-  13/15 arm: dts: sun5i-r8-chip: Enable NAND controller
-  14/15 configs: CHIP: Enable raw NAND and UBI
-  15/15 arm: dts: sun5i-r8-chip: Keep the BBT on flash
+  01/16 mtd: rawnand: sunxi: Read ECC status before OOB
+  02/16 mtd: rawnand: sunxi: Base EDO on the real clock
+  03/16 mtd: rawnand: sunxi: Set nsectors before use
+  04/16 mtd: rawnand: sunxi: Check ECC layout bounds
+  05/16 mtd: rawnand: sunxi: Support nand-ecc-maximize
+  06/16 mtd: rawnand: sunxi_spl: Fix max ECC strength
+  07/16 watchdog: sunxi: Keep re-arming until reset
+  08/16 watchdog: sunxi: Write the sun4i enable twice
+  09/16 mtd: Add page pairing scheme support
+  10/16 mtd: rawnand: Add the distance-3 pairing scheme
+  11/16 mtd: rawnand: hynix: Add H27UCG8T2ETR-BC init
+  12/16 mtd: rawnand: toshiba: Add TC58TEG5DCLTA00 init
+  13/16 mtd: Add read-only SLC emulation for partitions
+  14/16 arm: dts: sun5i-r8-chip: Enable NAND controller
+  15/16 configs: CHIP: Enable raw NAND and UBI
+  16/16 arm: dts: sun5i-r8-chip: Keep the BBT on flash
 
 -- 
 2.56.1

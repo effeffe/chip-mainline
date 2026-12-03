@@ -122,6 +122,11 @@ Not tested yet, or known problems:
   leaves the mode register at `0x5a`, without the enable bit, and the board
   never resets (2 of 2), so a userspace or systemd watchdog does nothing on
   this board. `boot/boot.cmd` writes the enable twice, 0.1 s apart.
+  The drivers now do the same (U-Boot patch 8, Linux patch 7: the enable
+  written again 20 ms later): `wdt start` and opening `/dev/watchdog` reset
+  the board after 16 s in 3 of 3 runs each, against 0 of 3 and 0 of 2
+  without. The kernel installed on the test board doesn't carry the Linux
+  patch yet.
 - `reset` from the U-Boot prompt with the watchdog fix: not run repeatedly
   yet.
 - The 4 GiB Toshiba TC58TEG5DCLTA00 NAND: compile-tested only.
@@ -133,8 +138,8 @@ Not tested yet, or known problems:
 
 | Path                | What                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `patches/u-boot/`   | 15 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
-| `patches/linux/`    | 7 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode, bad block table on flash), and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
+| `patches/u-boot/`   | 16 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
+| `patches/linux/`    | 8 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode, bad block table on flash), the sun4i watchdog start fix, and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
 | `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
 | `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC and the watchdog built in, UBI fastmap). |
 | `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in).   |

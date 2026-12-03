@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
 Date: Fri, 27 Nov 2026 18:02:00 +0000
-Subject: [PATCH 02/15] mtd: rawnand: sunxi: Base EDO on the real clock
+Subject: [PATCH 02/16] mtd: rawnand: sunxi: Base EDO on the real clock
 
 sunxi_nand_chip_set_timings() turns on EDO mode, where the controller
 samples read data on the next RE# falling edge, when the timing mode's

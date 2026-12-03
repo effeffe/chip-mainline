@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 27 Nov 2026 18:08:00 +0000
+Subject: [PATCH 08/16] watchdog: sunxi: Write the sun4i enable twice
+
+On the sun4i watchdog block, as found in the A13 and R8 (sun5i), an
+enable bit written to the mode register right after the other watchdog
+writes is lost: it reads back as set, but the watchdog never fires.
+sunxi_wdt_start() writes that register twice in a row (the config and
+mode registers are the same one on this block) and then reloads the
+counter, so 'wdt start' leaves the watchdog disarmed.
+
+Write the mode register, enable included, once more 20 ms later on this
+block. At the U-Boot prompt on an R8, right after a reset, writing the
+enable again 10 ms after the sequence armed the watchdog every time,
+1 ms later only sometimes, and a pause before the first enable not at
+all.
+
+Fixes: 93d34faeda4c ("watchdog: Add a driver for the sunxi watchdog")
+Assisted-by: LLM
+---
+Hello there,
+
+measured on a NextThing Co. CHIP (R8), every run right after a reset.
+At the U-Boot prompt, with mw.l:
+
+  sunxi_wdt_start()'s writes, back to back           0 of 3 resets
+  interval, 1 ms or 100 ms pause, then the enable    0 of 3 each
+  back to back, then the enable again after 1 ms     2 of 3
+  back to back, then the enable again after 10 ms    3 of 3
+  back to back, then the enable again after 100 ms   3 of 3
+
+Then the driver itself, chain-loaded from RAM with CONFIG_CMD_WDT and
+without CONFIG_WATCHDOG, so that nothing serviced the watchdog
+("Started watchdog@1c20c90 without servicing"): 'wdt start 16000'
+reset the board after 16.0 s in 3 of 3 runs with this patch, and in
+none of 3 runs without it.
+
+Only the sun5i part is tested; the A10 and A20 use the same block, and
+the extra write is harmless where the first one sticks. I don't know
+why 1 ms is not always enough.
+
+ drivers/watchdog/sunxi_wdt.c |   11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/drivers/watchdog/sunxi_wdt.c b/drivers/watchdog/sunxi_wdt.c
+index b6cefe09029..1130fc79298 100644
+--- a/drivers/watchdog/sunxi_wdt.c
++++ b/drivers/watchdog/sunxi_wdt.c
+@@ -91,6 +91,17 @@ static int sunxi_wdt_start(struct udevice *dev, u64 timeout, ulong flags)
+ 	val |= regs->wdt_key_val;
+ 	writel(val, base + regs->wdt_mode);
+ 
++	/*
++	 * On the sun4i watchdog (measured on an R8, sun5i) an enable written
++	 * right after the other mode register writes is lost: it reads back
++	 * as set, but the watchdog never fires. Writing it again 10 ms or
++	 * more later sticks.
++	 */
++	if (regs->wdt_cfg == regs->wdt_mode) {
++		mdelay(20);
++		writel(val, base + regs->wdt_mode);
++	}
++
+ 	return sunxi_wdt_reset(dev);
+ }
+ 
+-- 
+2.56.1
+
