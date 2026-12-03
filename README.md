@@ -48,6 +48,8 @@ Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
 - a bad block table on flash, shared by U-Boot and Linux, and UBI fastmap:
   neither reads every block at boot any more, and the UBI keeps 28 blocks
   for bad block handling instead of 72.
+- the SoC watchdog as a safety net: armed by `boot.cmd`, fed by the kernel
+  (`sunxi_wdt` built in).
 
 MLC and SLC on the same system, both still at ONFI mode 0 (128 MiB of random
 data, cold cache for the read):
@@ -101,14 +103,25 @@ any more: two of the four blocks still carry headers of the old UBI.
 
 Not tested yet, or known problems:
 
-- **Linux sometimes hangs because its timer tick stops** (about once an hour
-  of reboot cycling; first seen as hangs in the NAND bad block scan at boot).
-  Timer interrupts stop while device interrupts go on, and the board freezes
-  once every task waits on a timer, with no lockup report. Under
-  investigation: the tick device is timer 0 of the sun4i timer block, whose
-  watchdog drops an enable written too soon after other writes. The SoC
-  watchdog recovers from it if armed, but on sun5i arming it from U-Boot
-  needs the interval written first and a pause before the enable.
+- **Hangs: the timer tick stopped.** Before the bad block table moved to
+  flash, Linux froze now and then (2 in about 40 boot-time scans, 1 in 42 warm
+  reboots, once at runtime). Debug kernels with breadcrumbs in a reserved RAM
+  page showed timer interrupts stopping while device interrupts went on, until
+  every task waited on a timer, with no lockup report. Since the table is on
+  flash (no scan at boot): no hang in 239 warm reboots, 100 of them with the
+  plain kernel. The cause in the timer is not known. As a safety net U-Boot
+  arms the SoC watchdog before the kernel (`boot/boot.cmd`) and the kernel,
+  with `sunxi_wdt` built in, keeps it fed, so a hang becomes a reboot after
+  16 s.
+- **sun5i watchdog: an enable written right after other watchdog writes is
+  lost.** Measured at the U-Boot prompt, each time right after a reset: the
+  sequences of U-Boot's and Linux's `sunxi_wdt_start()`, written back to
+  back, never armed it (0 of 3 each); a pause before the enable didn't help
+  (0 of 3 with 1 ms and with 0.1 s); writing the enable again 10 ms or 0.1 s
+  later did (3 of 3 each; 1 ms: 2 of 3). In Linux, opening `/dev/watchdog`
+  leaves the mode register at `0x5a`, without the enable bit, and the board
+  never resets (2 of 2), so a userspace or systemd watchdog does nothing on
+  this board. `boot/boot.cmd` writes the enable twice, 0.1 s apart.
 - `reset` from the U-Boot prompt with the watchdog fix: not run repeatedly
   yet.
 - The 4 GiB Toshiba TC58TEG5DCLTA00 NAND: compile-tested only.
@@ -123,7 +136,7 @@ Not tested yet, or known problems:
 | `patches/u-boot/`   | 15 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
 | `patches/linux/`    | 7 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode, bad block table on flash), and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
 | `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
-| `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC built in, UBI fastmap).         |
+| `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC and the watchdog built in, UBI fastmap). |
 | `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in).   |
 | `scripts/`          | Build, FEL, fastboot-console, NAND backup and NAND image scripts.                                           |
 | `tools/nand/`       | Helpers for raw NAND dumps (descrambling, UBI headers, page maps, pairing checks) and the speed tests: `nandtest.sh` (raw reads), `nandwtest.sh` (raw write on the unused `env` block), `rootfs-test.sh` (UBIFS). |

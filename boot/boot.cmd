@@ -21,4 +21,18 @@ setenv bootargs console=ttyS0,115200 ubi.mtd=rootfs,0,10,0,1 ubi.fm_autoconvert=
 
 ubifsload ${kernel_addr_r} /boot/zImage-7.3.6-chip
 ubifsload ${fdt_addr_r} /boot/dtbs/sun5i-r8-chip-7.3.6.dtb
+# Arm the SoC watchdog (16 s) right before the kernel. The kernel has sunxi_wdt
+# built in (configs/linux/chip.config): it finds the watchdog running and keeps
+# it fed until userspace opens /dev/watchdog, so only a hang resets the board.
+# Do not arm it for a kernel with sunxi_wdt as a module: nothing would feed it
+# until the module loads, and the board would reset during boot.
+# On sun5i the enable bit is dropped when it is written too soon after other
+# watchdog writes (read back as set, then lost), so set the interval first and
+# pause before enabling: mode = 16 s (0xb << 3) | reset | enable, reload key 0xa57.
+mw.l 0x01c20c94 0x58
+sleep 0.1
+mw.l 0x01c20c90 0x14af
+mw.l 0x01c20c94 0x5b
+sleep 0.1
+mw.l 0x01c20c94 0x5b
 bootz ${kernel_addr_r} - ${fdt_addr_r}
