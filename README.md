@@ -55,7 +55,12 @@ the NAND.
   neither reads every block at boot any more, and the UBI keeps 28 blocks
   for bad block handling instead of 72.
 - the SoC watchdog as a safety net: armed by `boot.cmd`, fed by the kernel
-  (`sunxi_wdt` built in).
+  (`sunxi_wdt` built in);
+- flashing the root filesystem from the host, the way NextThing Co.'s tools
+  did: a U-Boot loaded over FEL runs fastboot and writes a UBI image into the
+  UBI partition in SLC mode (`scripts/fel-flash-ubi.sh`), keeping each
+  eraseblock's erase counter as `ubiformat` does. A 1.4 GB image takes about
+  7 minutes; U-Boot and Linux boot from the result.
 
 MLC and SLC on the same system, both still at ONFI mode 0 (128 MiB of random
 data, cold cache for the read):
@@ -138,6 +143,12 @@ Not tested yet, or known problems:
 - The 4 GiB Toshiba TC58TEG5DCLTA00 NAND: compile-tested only.
 - `nand-ecc-maximize` in U-Boot on H6/H616 (it follows Linux 7.3 there too):
   compile-tested only.
+- After flashing a UBI image, the first boot can't write a UBI fastmap
+  ("could not find any anchor PEB": the fastmap anchor must be in the first
+  64 eraseblocks, and the image fills them). Linux frees one by itself: the
+  second boot writes the fastmap, and from the third on UBI attaches from it.
+- fastboot over a bad block inside an area the sparse image skips: untested,
+  the flashed area has no bad blocks.
 
 ## Layout
 
@@ -145,10 +156,10 @@ Not tested yet, or known problems:
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `patches/u-boot/`   | 21 patches on U-Boot `next` (`592f30997f6c`, 2026-12-03; `git am`), with a cover letter: the four series prepared for upstream, in order: sunxi NAND fixes, sun5i watchdog fixes, fastboot NAND flashing and UBI erase counters, the CHIP's NAND boot and SLC mode. |
 | `patches/linux/`    | 8 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode, bad block table on flash), the sun4i watchdog start fix, and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
-| `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
+| `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console), `fel-flash` (fastboot flashing of the UBI partition in SLC mode). |
 | `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC and the watchdog built in, UBI fastmap). |
 | `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in).   |
-| `scripts/`          | Build, FEL, fastboot-console, NAND backup and NAND image scripts.                                           |
+| `scripts/`          | Build, FEL, fastboot-console, fastboot flashing, NAND backup and NAND image scripts.                        |
 | `tools/nand/`       | Helpers for raw NAND dumps (descrambling, UBI headers, page maps, pairing checks) and the speed tests: `nandtest.sh` (raw reads), `nandwtest.sh` (raw write on the unused `env` block), `rootfs-test.sh` (UBIFS). |
 | `brom/`             | Notes on the R8 BootROM, and the Ghidra and Python scripts used to analyse it (not the dump itself).        |
 
@@ -172,6 +183,7 @@ cd ../chip-mainline
 scripts/build-uboot.sh                 # plain build, to load over FEL
 scripts/build-uboot.sh nand-boot       # the one that goes into the NAND
 scripts/build-uboot.sh fel-debug       # console over fastboot, writes nothing
+scripts/build-uboot.sh fel-flash       # fastboot flashing of the UBI partition
 ```
 
 `scripts/fel-uboot.sh` loads a build over FEL (FEL pin, U14 pin 7, to ground
@@ -220,6 +232,15 @@ NextThing Co.'s stock image can be flashed back with `scripts/flash-stock.sh`.
    `/boot/dtbs/sun5i-r8-chip-7.3.6.dtb`, copy `boot/boot.cmd` to
    `/boot/boot.cmd`, and on the CHIP run
    `mkimage -A arm -T script -C none -n "CHIP NAND boot" -d /boot/boot.cmd /boot/boot.scr`.
+
+   Or flash a UBI image from the host, without the USB stick: build
+   `scripts/build-uboot.sh fel-flash`, put the board in FEL and run
+   `scripts/fel-flash-ubi.sh rootfs.ubi`. It loads that U-Boot over FEL and
+   writes the image into the UBI partition with fastboot, keeping the erase
+   counters if the partition already holds a UBI; nothing else on the NAND is
+   written. The image must be made for the SLC layout (2 MiB eraseblocks, VID
+   header at 16384; the script's header has the `ubinize` options), with the
+   UBIFS compressed with lzo and `/boot` already in place.
 
 2. Boot loader images:
 
