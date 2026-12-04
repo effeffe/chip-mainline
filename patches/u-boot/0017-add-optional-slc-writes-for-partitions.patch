@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 04 Dec 2026 16:16:00 +0000
+Subject: [PATCH 17/21] mtd: Add optional SLC writes for partitions
+
+The SLC emulation added in the previous patch only reads: U-Boot can
+boot from a UBI that Linux keeps in SLC mode, but can't flash one.
+NextThing Co.'s tools flashed the CHIP's root filesystem from U-Boot,
+in SLC mode, and doing that with mainline needs writes as well.
+
+Add MTD_SLC_ON_MLC_WRITE. With it, an SLC partition also gets write,
+erase, block_isreserved and block_markbad hooks, and stays writeable.
+Writes take the same path as reads, now shared as part_slc_io(): SLC
+page n of an eraseblock goes to the parent's page for group 0, pair n,
+so the other page of each pair is never programmed. An erase covers
+the parent eraseblocks behind the SLC ones, and a failed address is
+mapped back into the partition. Without the option nothing changes:
+the partition stays read-only and erase returns -EROFS.
+
+The option is meant for a U-Boot that flashes, for example one loaded
+over FEL that runs fastboot. A U-Boot that boots from such a partition
+should leave it off: 'ubi part' attaches read-write when it can, and
+UBI may then write to the partition at every boot.
+
+Based on the write side of the emulated SLC mode in Linux, commit
+9e3307a16953 ("mtd: Add support for emulated SLC mode on MLC NANDs")
+by Boris Brezillon.
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND, through fastboot (next patches):
+erasing the 4088 MiB SLC partition and writing a 1.4 GB UBI image into
+it, twice. Reading five of its eraseblocks back from the U-Boot in
+NAND, with ECC, page by page: the lower pages hold the image and all
+128 upper pages are still erased. Linux and U-Boot attach and boot
+from it.
+
+ drivers/mtd/Kconfig   |   13 ++++++
+ drivers/mtd/mtdpart.c |  107 ++++++++++++++++++++++++++++++++++++++++++++-----
+ 2 files changed, 109 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/mtd/Kconfig b/drivers/mtd/Kconfig
+index 58b5b3399f8..50c13a2ec38 100644
+--- a/drivers/mtd/Kconfig
++++ b/drivers/mtd/Kconfig
+@@ -49,6 +49,19 @@ config MTD_VIRT_CONCAT
+ 
+ 	  If unsure, say N.
+ 
++config MTD_SLC_ON_MLC_WRITE
++	bool "Allow writes to MLC NAND partitions in SLC mode"
++	depends on MTD_PARTITIONS
++	help
++	  A partition marked "slc" in mtdparts or "slc-mode" in the device
++	  tree uses only the first page of each pair of an MLC NAND, as in
++	  Linux. U-Boot always reads such partitions. With this option it
++	  also erases and writes them, for example to flash a UBI image with
++	  'fastboot flash'.
++
++	  Leave it off in a U-Boot that boots from such a partition: UBI
++	  would attach it read-write and could write to it on every boot.
++
+ config MTD_BLOCK
+ 	bool "Enable block device access to MTD devices"
+ 	select BLK
+diff --git a/drivers/mtd/mtdpart.c b/drivers/mtd/mtdpart.c
+index 7152573ba0e..6072873da02 100644
+--- a/drivers/mtd/mtdpart.c
++++ b/drivers/mtd/mtdpart.c
+@@ -525,7 +525,8 @@ static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
+  * page n of an eraseblock is the parent page returned by
+  * mtd_pairing_info_to_wunit() for { .group = 0, .pair = n }.
+  *
+- * Only reads are supported: SLC partitions are read-only in U-Boot.
++ * Reads are always supported. Writes and erases need
++ * CONFIG_MTD_SLC_ON_MLC_WRITE; without it SLC partitions are read-only.
+  */
+ static loff_t part_slc_to_parent(struct mtd_info *mtd, loff_t ofs)
+ {
+@@ -533,8 +534,8 @@ static loff_t part_slc_to_parent(struct mtd_info *mtd, loff_t ofs)
+ 	       (loff_t)mtd_div_by_eb(ofs, mtd) * mtd->parent->erasesize;
+ }
+ 
+-static int part_slc_read_oob(struct mtd_info *mtd, loff_t from,
+-			     struct mtd_oob_ops *ops)
++static int part_slc_io(struct mtd_info *mtd, loff_t from, bool read,
++		       struct mtd_oob_ops *ops)
+ {
+ 	struct mtd_info *parent = mtd->parent;
+ 	int npairs = mtd_wunit_per_eb(parent) / mtd_pairing_groups(parent);
+@@ -583,7 +584,10 @@ static int part_slc_read_oob(struct mtd_info *mtd, loff_t from,
+ 		if (adjops.ooblen > oobavail - adjops.ooboffs)
+ 			adjops.ooblen = oobavail - adjops.ooboffs;
+ 
+-		ret = parent->_read_oob(parent, pos + pageofs, &adjops);
++		if (read)
++			ret = parent->_read_oob(parent, pos + pageofs, &adjops);
++		else
++			ret = parent->_write_oob(parent, pos + pageofs, &adjops);
+ 		if (ret < 0)
+ 			break;
+ 
+@@ -599,6 +603,9 @@ static int part_slc_read_oob(struct mtd_info *mtd, loff_t from,
+ 		info.pair++;
+ 	}
+ 
++	if (!read)
++		return ret < 0 ? ret : 0;
++
+ 	if (unlikely(mtd_is_eccerr(ret)))
+ 		mtd->ecc_stats.failed += parent->ecc_stats.failed - stats.failed;
+ 	else
+@@ -608,6 +615,12 @@ static int part_slc_read_oob(struct mtd_info *mtd, loff_t from,
+ 	return ret < 0 ? ret : max_bitflips;
+ }
+ 
++static int part_slc_read_oob(struct mtd_info *mtd, loff_t from,
++			     struct mtd_oob_ops *ops)
++{
++	return part_slc_io(mtd, from, true, ops);
++}
++
+ static int part_slc_read(struct mtd_info *mtd, loff_t from, size_t len,
+ 			 size_t *retlen, u_char *buf)
+ {
+@@ -630,9 +643,70 @@ static int part_slc_block_isbad(struct mtd_info *mtd, loff_t ofs)
+ 					 part_slc_to_parent(mtd, ofs));
+ }
+ 
++static int part_slc_write_oob(struct mtd_info *mtd, loff_t to,
++			      struct mtd_oob_ops *ops)
++{
++	return part_slc_io(mtd, to, false, ops);
++}
++
++static int part_slc_write(struct mtd_info *mtd, loff_t to, size_t len,
++			  size_t *retlen, const u_char *buf)
++{
++	struct mtd_oob_ops ops = {
++		.mode = MTD_OPS_PLACE_OOB,
++		.len = len,
++		.datbuf = (u_char *)buf,
++	};
++	int ret;
++
++	ret = part_slc_write_oob(mtd, to, &ops);
++	*retlen = ops.retlen;
++
++	return ret;
++}
++
++/* An SLC eraseblock is a whole eraseblock of the parent */
+ static int part_slc_erase(struct mtd_info *mtd, struct erase_info *instr)
+ {
+-	return -EROFS;
++	struct mtd_info *parent = mtd->parent;
++	struct erase_info adj = *instr;
++	u64 first, last;
++	int ret;
++
++	if (!CONFIG_IS_ENABLED(MTD_SLC_ON_MLC_WRITE))
++		return -EROFS;
++
++	first = mtd_div_by_eb(instr->addr, mtd);
++	last = mtd_div_by_eb(instr->addr + instr->len + mtd->erasesize - 1,
++			     mtd);
++	adj.addr = part_slc_to_parent(mtd, instr->addr);
++	adj.len = (last - first) * parent->erasesize;
++
++	ret = parent->_erase(parent, &adj);
++	instr->state = adj.state;
++	if (adj.fail_addr != MTD_FAIL_ADDR_UNKNOWN)
++		instr->fail_addr = (u64)mtd_div_by_eb(adj.fail_addr - mtd->offset,
++						      parent) * mtd->erasesize;
++
++	return ret;
++}
++
++static int part_slc_block_isreserved(struct mtd_info *mtd, loff_t ofs)
++{
++	return mtd->parent->_block_isreserved(mtd->parent,
++					      part_slc_to_parent(mtd, ofs));
++}
++
++static int part_slc_block_markbad(struct mtd_info *mtd, loff_t ofs)
++{
++	int ret;
++
++	ret = mtd->parent->_block_markbad(mtd->parent,
++					  part_slc_to_parent(mtd, ofs));
++	if (!ret)
++		mtd->ecc_stats.badblocks++;
++
++	return ret;
+ }
+ 
+ /* Size of a partition in the address space of its parent */
+@@ -915,18 +989,29 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
+ 		slave->size = (u64)mtd_div_by_eb(slave->size, master) *
+ 			      slave->erasesize;
+ 
+-		/* Only reads are emulated */
+-		slave->flags &= ~MTD_WRITEABLE;
+ 		slave->_read = part_slc_read;
+ 		slave->_read_oob = part_slc_read_oob;
+-		slave->_write = NULL;
+-		slave->_write_oob = NULL;
+ 		slave->_panic_write = NULL;
+ 		slave->_erase = part_slc_erase;
+-		slave->_block_isreserved = NULL;
+ 		slave->_block_isbad = master->_block_isbad ?
+ 				      part_slc_block_isbad : NULL;
+-		slave->_block_markbad = NULL;
++		if (CONFIG_IS_ENABLED(MTD_SLC_ON_MLC_WRITE)) {
++			slave->_write = master->_write_oob ?
++					part_slc_write : NULL;
++			slave->_write_oob = master->_write_oob ?
++					    part_slc_write_oob : NULL;
++			slave->_block_isreserved = master->_block_isreserved ?
++						   part_slc_block_isreserved : NULL;
++			slave->_block_markbad = master->_block_markbad ?
++						part_slc_block_markbad : NULL;
++		} else {
++			/* Only reads are emulated */
++			slave->flags &= ~MTD_WRITEABLE;
++			slave->_write = NULL;
++			slave->_write_oob = NULL;
++			slave->_block_isreserved = NULL;
++			slave->_block_markbad = NULL;
++		}
+ 		slave->_lock = NULL;
+ 		slave->_unlock = NULL;
+ 		slave->_is_locked = NULL;
+-- 
+2.56.1
+

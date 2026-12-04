@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:10:00 +0000
-Subject: [PATCH 10/16] mtd: rawnand: Add the distance-3 pairing scheme
+Date: Fri, 04 Dec 2026 16:12:00 +0000
+Subject: [PATCH 13/21] mtd: rawnand: Add the distance-3 pairing scheme
 
 Many MLC NANDs pair page 0 with page 2, page 1 with page 4, and page
 2n - 1 with page 2n + 2 after that, up to the last pair (253, 255).
@@ -13,8 +13,6 @@ comment, and export it as dist3_pairing_scheme for the chip drivers.
 
 Based on Linux commit 18729b17769c ("mtd: rawnand: Define the
 "distance 3" MLC pairing scheme") by Boris Brezillon.
-
-Assisted-by: LLM
 ---
 Hello there,
 
@@ -27,7 +25,7 @@ later in the series.
  2 files changed, 66 insertions(+)
 
 diff --git a/drivers/mtd/nand/raw/nand_base.c b/drivers/mtd/nand/raw/nand_base.c
-index 48e3685d995..3e0d474b9ea 100644
+index 7271b6989da..7c09ccdfba1 100644
 --- a/drivers/mtd/nand/raw/nand_base.c
 +++ b/drivers/mtd/nand/raw/nand_base.c
 @@ -47,6 +47,69 @@

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:12:00 +0000
-Subject: [PATCH 12/16] mtd: rawnand: toshiba: Add TC58TEG5DCLTA00 init
+Date: Fri, 04 Dec 2026 16:14:00 +0000
+Subject: [PATCH 15/21] mtd: rawnand: toshiba: Add TC58TEG5DCLTA00 init
 
 The Toshiba TC58TEG5DCLTA00 is the 4 GiB MLC NAND found in some
 NextThing Co. CHIPs. Like Linux, set NAND_NEED_SCRAMBLING for it and
@@ -12,12 +12,11 @@ its ONFI parameter page, so this needs CONFIG_SYS_NAND_ONFI_DETECTION.
 
 Based on Linux commit 5338ef99c951 ("mtd: rawnand: toshiba: Add a
 specific init for TC58TEG5DCLTA00") by Boris Brezillon.
-
-Assisted-by: LLM
 ---
 Hello there,
 
-compile-tested only: my CHIP has the Hynix NAND.
+compile-tested only: my CHIP has the Hynix NAND. It is a straight port
+of the Linux init; a test on a 4 GiB CHIP would be welcome.
 
  drivers/mtd/nand/raw/nand_toshiba.c |   13 +++++++++++++
  1 file changed, 13 insertions(+)

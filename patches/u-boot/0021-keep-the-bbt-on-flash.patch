@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:16:00 +0000
-Subject: [PATCH 16/16] arm: dts: sun5i-r8-chip: Keep the BBT on flash
+Date: Fri, 04 Dec 2026 16:20:00 +0000
+Subject: [PATCH 21/21] arm: dts: sun5i-r8-chip: Keep the BBT on flash
 
 Add "nand-on-flash-bbt" to the CHIP's NAND, as in the Linux device
 tree. Without it every NAND probe rebuilds the bad block table by
@@ -17,8 +17,6 @@ When no table is found the NAND core writes one during probe, which is
 why the patch that enabled the controller left this out: the first
 probe erases those blocks. Linux writes the same table when its device
 tree has the property; whichever boots first creates it.
-
-Assisted-by: LLM
 ---
 Hello there,
 

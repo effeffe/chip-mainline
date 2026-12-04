@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 04 Dec 2026 16:10:00 +0000
+Subject: [PATCH 11/21] mtd: rawnand: sunxi: Support nand-ecc-maximize
+
+The "nand-ecc-maximize" device tree property asks the NAND controller
+driver to use the strongest ECC that fits in the OOB area, instead of
+the strength from the chip's ID table or ONFI parameters. The NAND
+core already turns it into NAND_ECC_MAXIMIZE in ecc->options, but the
+sunxi driver ignores it.
+
+That matters for MLC chips whose ID tables disagree. U-Boot's
+nand_ids.c lists the Hynix NAND of the NextThing Co. CHIP (ID ad de 14
+a7 42 4a) as H27QCG8T2E5R-BCF with 56-bit ECC per 1 KiB; Linux lists
+the same ID as H27UCG8T2ETR-BC with 40 bits per 1 KiB, and the data
+NextThing Co. wrote uses 56 bits. If U-Boot and Linux each follow
+their own table, they use different ECC layouts for the same pages.
+Linux's sunxi driver supports "nand-ecc-maximize", so a device tree
+that sets it gets the same layout from both.
+
+Port the computation from the Linux driver as of Linux 7.3, with 1 KiB
+ECC steps. On controllers with a fixed user data length, the user data
+of every step is reserved, and so are the 2 bad block marker bytes, as
+Linux does with its legacy_max_strength flag to keep the layout these
+controllers always had; add that flag to the A10 caps. On the H616,
+whose user data lengths are programmable, only the first 4-byte word,
+which holds the marker, is reserved. The rest is shared out between
+the steps, rounded down to an even number of ECC bytes per step, and
+the strongest supported strength that fits is used.
+
+That gives 56 bits for the CHIP's Hynix NAND (1664 OOB bytes) and 40
+bits for the Toshiba TC58TEG5DCLTA00 that other CHIPs have (1280 OOB
+bytes), the same as Linux.
+---
+Hello there,
+
+tested on a CHIP with the Hynix NAND: U-Boot reads the UBIFS that
+Linux 7.3 wrote, so both picked 56 bits. The H616 branch follows
+Linux 7.3 and is only compile-tested (orangepi_zero2_defconfig with
+NAND_SUNXI): I have no board with that controller.
+
+ drivers/mtd/nand/raw/sunxi_nand.c |   74 +++++++++++++++++++++++++++++++++++++
+ drivers/mtd/nand/raw/sunxi_nand.h |    3 ++
+ 2 files changed, 77 insertions(+)
+
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index 063d30dcbb5..53fd3708a1c 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -1713,6 +1713,72 @@ static void sunxi_nand_ecc_cleanup(struct nand_ecc_ctrl *ecc)
+ }
+ #endif /* __UBOOT__ */
+ 
++/*
++ * "nand-ecc-maximize": use 1 KiB ECC steps and the strongest ECC whose bytes
++ * fit in the OOB area next to the user data (same computation as the Linux
++ * driver).
++ */
++static int sunxi_nand_ecc_maximize(struct mtd_info *mtd,
++				   struct nand_ecc_ctrl *ecc)
++{
++	struct nand_chip *nand = mtd_to_nand(mtd);
++	struct sunxi_nand_chip *sunxi_nand = to_sunxi_nand(nand);
++	struct sunxi_nfc *nfc = to_sunxi_nfc(nand->controller);
++	int nsectors, bytes = mtd->oobsize, strength, i;
++
++	ecc->size = 1024;
++	nsectors = mtd->writesize / ecc->size;
++	if (!nsectors)
++		return -EINVAL;
++
++	if (!nfc->caps->reg_user_data_len) {
++		/*
++		 * If there's a fixed user data length, subtract it before
++		 * computing the max ECC strength
++		 */
++		for (i = 0; i < nsectors; i++)
++			bytes -= sunxi_nfc_user_data_sz(sunxi_nand, i);
++
++		/*
++		 * The 2 BBM bytes are part of the user data, but the older
++		 * controllers subtract them too: not doing it could give a
++		 * stronger ECC, and break the compatibility.
++		 */
++		if (nfc->caps->legacy_max_strength)
++			bytes -= 2;
++	} else {
++		/*
++		 * User-data lengths are encoded in four-byte units. Reserve
++		 * the first word because it contains the two BBM bytes.
++		 */
++		bytes -= USER_DATA_SZ;
++	}
++
++	/* The rest can be used for the ECC bytes of each step */
++	bytes /= nsectors;
++
++	/* and bytes has to be even. */
++	if (bytes % 2)
++		bytes--;
++
++	strength = bytes * 8 / fls(8 * ecc->size);
++
++	for (i = 0; i < nfc->caps->nstrengths; i++) {
++		if (nfc->caps->ecc_strengths[i] > strength)
++			break;
++	}
++
++	if (!i) {
++		dev_err(mtd->dev, "no ECC strength fits in %u OOB bytes\n",
++			mtd->oobsize);
++		return -EOPNOTSUPP;
++	}
++
++	ecc->strength = nfc->caps->ecc_strengths[i - 1];
++
++	return 0;
++}
++
+ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
+ {
+ 	struct nand_chip *nand = mtd_to_nand(mtd);
+@@ -1720,6 +1786,13 @@ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
+ 	struct sunxi_nfc *nfc = to_sunxi_nfc(sunxi_nand->nand.controller);
+ 	int ret;
+ 
++	if ((ecc->mode == NAND_ECC_HW || ecc->mode == NAND_ECC_HW_SYNDROME) &&
++	    (ecc->options & NAND_ECC_MAXIMIZE)) {
++		ret = sunxi_nand_ecc_maximize(mtd, ecc);
++		if (ret)
++			return ret;
++	}
++
+ 	if (!ecc->size) {
+ 		ecc->size = nand->ecc_step_ds;
+ 		ecc->strength = nand->ecc_strength_ds;
+@@ -1993,6 +2066,7 @@ static const u8 sunxi_user_data_len_h6[] = {
+ 
+ static const struct sunxi_nfc_caps sunxi_nfc_a10_caps = {
+ 	.has_ecc_block_512 = true,
++	.legacy_max_strength = true,
+ 	.nstrengths = ARRAY_SIZE(sunxi_ecc_strengths_a10),
+ 	.ecc_strengths = sunxi_ecc_strengths_a10,
+ 	.reg_ecc_err_cnt = NFC_REG_A10_ECC_ERR_CNT,
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.h b/drivers/mtd/nand/raw/sunxi_nand.h
+index 1b2c514852d..92af5f82499 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.h
++++ b/drivers/mtd/nand/raw/sunxi_nand.h
+@@ -186,6 +186,8 @@
+  * for distinction between compatible strings.
+  *
+  * @has_ecc_block_512:	If the ECC can handle 512B or only 1024B chuncks
++ * @legacy_max_strength:If the maximize strength function was off by 2 bytes
++ *			NB: this should not be used in new controllers
+  * @nstrengths:		Number of element of ECC strengths array
+  * @ecc_strengths:	available ECC strengths array
+  * @reg_ecc_err_cnt:	ECC error counter register
+@@ -208,6 +210,7 @@
+  */
+ struct sunxi_nfc_caps {
+ 	bool has_ecc_block_512;
++	bool legacy_max_strength;
+ 	unsigned int nstrengths;
+ 	const u8 *ecc_strengths;
+ 	unsigned int reg_ecc_err_cnt;
+-- 
+2.56.1
+

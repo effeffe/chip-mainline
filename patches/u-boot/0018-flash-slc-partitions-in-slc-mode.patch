@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 04 Dec 2026 16:17:00 +0000
+Subject: [PATCH 18/21] fastboot: nand: Flash SLC partitions in SLC mode
+
+fastboot's NAND backend looks a partition up in mtdparts and then
+erases and writes the whole NAND device at the partition's raw
+offset. For a partition in SLC mode ("slc" in mtdparts) that is wrong
+twice: the raw device programs every page, both of each pair, which
+is MLC mode; and the image, its offsets and the partition size are in
+the SLC address space, half the raw one.
+
+Look up the partition's own MTD device as well, and if it has
+MTD_SLC_ON_MLC_EMULATION, erase and write through it, with the
+partition described at offset 0 and with the device's SLC size. 'getvar
+partition-size' reports that size too. Without MTD_SLC_ON_MLC_WRITE
+the device is read-only, so flashing fails instead of writing the
+partition in MLC mode.
+---
+Hello there,
+
+tested on a NextThing Co. CHIP: a U-Boot loaded over FEL, with
+MTD_SLC_ON_MLC_WRITE and fastboot, erased the 4088 MiB SLC partition
+and flashed a 1.4 GB UBI image into it as a sparse image (img2simg
+with 2 MiB blocks, the SLC eraseblock size), twice. Linux and the
+U-Boot in NAND attach it and boot from it.
+
+With 16 KiB pages, flashing a sparse image also needs "lib:
+image-sparse: Cap the bounce buffer at 8 MiB", from my fastboot NAND
+series.
+
+ drivers/fastboot/fb_nand.c |   35 ++++++++++++++++++++++++++++++++++-
+ 1 file changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/fastboot/fb_nand.c b/drivers/fastboot/fb_nand.c
+index 079efd93a92..c596b291d4e 100644
+--- a/drivers/fastboot/fb_nand.c
++++ b/drivers/fastboot/fb_nand.c
+@@ -13,6 +13,7 @@
+ #include <linux/printk.h>
+ #include <linux/mtd/mtd.h>
+ #include <jffs2/jffs2.h>
++#include <mtd.h>
+ #include <nand.h>
+ 
+ #include <malloc.h>
+@@ -36,6 +37,38 @@ __weak int board_fastboot_write_partition_setup(char *name)
+ 	return 0;
+ }
+ 
++/*
++ * A partition in SLC mode on an MLC NAND ("slc" in mtdparts) has to be erased
++ * and written through its own MTD device, which maps every SLC page to the
++ * first page of a pair; writing the raw NAND at the partition's offset would
++ * use every page. Switch to that device and describe the partition in its
++ * address space. Without CONFIG_MTD_SLC_ON_MLC_WRITE the device is read-only
++ * and writes fail instead of landing in MLC mode.
++ */
++static int fb_nand_lookup_slc(struct mtd_info **mtd, struct part_info **part)
++{
++	static struct part_info slc_part;
++	struct mtd_info *slc;
++
++	mtd_probe_devices();
++	slc = get_mtd_device_nm((*part)->name);
++	if (IS_ERR_OR_NULL(slc))
++		return 0;
++
++	if (!(slc->flags & MTD_SLC_ON_MLC_EMULATION)) {
++		put_mtd_device(slc);
++		return 0;
++	}
++
++	slc_part = **part;
++	slc_part.offset = 0;
++	slc_part.size = slc->size;
++	*part = &slc_part;
++	*mtd = slc;
++
++	return 0;
++}
++
+ static int fb_nand_lookup(const char *partname,
+ 			  struct mtd_info **mtd,
+ 			  struct part_info **part,
+@@ -68,7 +101,7 @@ static int fb_nand_lookup(const char *partname,
+ 
+ 	*mtd = get_nand_dev_by_index(dev->id->num);
+ 
+-	return 0;
++	return fb_nand_lookup_slc(mtd, part);
+ }
+ 
+ /*
+-- 
+2.56.1
+

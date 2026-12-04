@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:14:00 +0000
-Subject: [PATCH 14/16] arm: dts: sun5i-r8-chip: Enable NAND controller
+Date: Fri, 04 Dec 2026 16:18:00 +0000
+Subject: [PATCH 19/21] arm: dts: sun5i-r8-chip: Enable NAND controller
 
 The NextThing Co. CHIP boots from its MLC NAND: an 8 GiB Hynix
 H27UCG8T2ETR-BC, or a 4 GiB Toshiba TC58TEG5DCLTA00 on some units. The
@@ -14,7 +14,8 @@ controller with chip select 0 and ready/busy line 0, using the
 nand_pins, nand_cs0_pin and nand_rb0_pin groups from sun5i.dtsi. The
 file includes sunxi-u-boot.dtsi: U-Boot only picks up the first
 -u-boot.dtsi it finds for a board, and the sunxi one carries the
-binman description that produces u-boot-sunxi-with-spl.bin.
+binman description that produces u-boot-sunxi-with-spl.bin. List
+it in board/sunxi/MAINTAINERS, next to CHIP_defconfig.
 
 Use "nand-ecc-maximize" instead of a fixed strength. The ID tables
 can't be trusted here: U-Boot lists the Hynix ID with 56-bit ECC per
@@ -27,8 +28,6 @@ maximum, so U-Boot and Linux agree on the layout.
 Leave out nand-on-flash-bbt for now: when the NAND core finds no bad
 block table it writes one to the last blocks during probe, and
 enabling the controller should not write to the NAND by itself.
-
-Assisted-by: LLM
 ---
 Hello there,
 
@@ -38,7 +37,8 @@ bad blocks as NextThing Co.'s kernel, and U-Boot reads what Linux 7.3
 wrote with 56-bit ECC.
 
  arch/arm/dts/sun5i-r8-chip-u-boot.dtsi |   34 ++++++++++++++++++++++++++++++++
- 1 file changed, 34 insertions(+)
+ board/sunxi/MAINTAINERS                |    1 +
+ 2 files changed, 35 insertions(+)
  create mode 100644 arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
 
 diff --git a/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi b/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
@@ -81,6 +81,18 @@ index 00000000000..1ac4fd44e46
 +		nand-ecc-maximize;
 +	};
 +};
+diff --git a/board/sunxi/MAINTAINERS b/board/sunxi/MAINTAINERS
+index 344f52ea325..a3e77b2123a 100644
+--- a/board/sunxi/MAINTAINERS
++++ b/board/sunxi/MAINTAINERS
+@@ -27,6 +27,7 @@ F:	configs/Auxtek-T003_defconfig
+ F:	configs/Auxtek-T004_defconfig
+ F:	configs/CHIP_defconfig
+ F:	configs/CHIP_pro_defconfig
++F:	arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+ F:	configs/difrnce_dit4350_defconfig
+ F:	configs/Empire_electronix_d709_defconfig
+ F:	configs/Empire_electronix_m712_defconfig
 -- 
 2.56.1
 

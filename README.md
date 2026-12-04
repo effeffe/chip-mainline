@@ -3,8 +3,9 @@
 # Mainline U-Boot and Linux on the NextThing Co. CHIP
 
 Patches, scripts and notes for running the NextThing Co. CHIP (Allwinner R8,
-sun5i) on mainline U-Boot v2026.10 and Linux 7.3.6, with Arch Linux ARM on its
-MLC NAND, booting on its own with no FEL and no USB stick.
+sun5i) on mainline U-Boot (the `next` branch, towards v2027.01) and Linux
+7.3.6, with Arch Linux ARM on its MLC NAND, booting on its own with no FEL and
+no USB stick.
 
 The whole story, in the order it happened, is in the blog post
 [Mainline U-Boot, Linux 7.3 and Arch Linux ARM on the NTC CHIP's MLC NAND](https://effeffe.github.io/blog/2026/ntc-chip-mainline-arch-linux-arm-nand/).
@@ -18,8 +19,8 @@ protection) stays available as an explicit opt-in, see below.
 
 ```
 BootROM (mask ROM, the only closed code before Linux)
-  -> U-Boot SPL v2026.10, NAND blocks 0 and 1, in the BootROM's format
-  -> U-Boot v2026.10, NAND block 2
+  -> U-Boot SPL, NAND blocks 0 and 1, in the BootROM's format
+  -> U-Boot, NAND block 2
   -> /boot/boot.scr, read from the UBIFS root
   -> Linux 7.3.6 with Arch Linux ARM's linux-armv7 configuration
   -> Arch Linux ARM on UBIFS, on the NAND's UBI partition
@@ -27,7 +28,12 @@ BootROM (mask ROM, the only closed code before Linux)
 
 ## Status
 
-Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND:
+Tested on a CHIP with the 8 GiB Hynix H27UCG8T2ETR-BC NAND. The U-Boot
+patches are on `next` now; most results below were measured with earlier
+versions of them on v2026.10, and the test board's NAND still holds such a
+build (from 2026-11-30). The `next` build was checked loaded over FEL: the
+NAND (16 KiB pages, 56-bit ECC), `reset`, fastboot, and booting Linux from
+the NAND.
 
 - standalone NAND boot: BootROM, SPL, U-Boot, `boot.scr`, kernel, login;
 - U-Boot: raw NAND with 56-bit ECC per 1 KiB (`nand-ecc-maximize`), UBI and
@@ -122,7 +128,7 @@ Not tested yet, or known problems:
   leaves the mode register at `0x5a`, without the enable bit, and the board
   never resets (2 of 2), so a userspace or systemd watchdog does nothing on
   this board. `boot/boot.cmd` writes the enable twice, 0.1 s apart.
-  The drivers now do the same (U-Boot patch 8, Linux patch 7: the enable
+  The drivers now do the same (U-Boot patch 7, Linux patch 7: the enable
   written again 20 ms later): `wdt start` and opening `/dev/watchdog` reset
   the board after 16 s in 3 of 3 runs each, against 0 of 3 and 0 of 2
   without. The kernel installed on the test board doesn't carry the Linux
@@ -130,15 +136,14 @@ Not tested yet, or known problems:
 - `reset` from the U-Boot prompt with the watchdog fix: not run repeatedly
   yet.
 - The 4 GiB Toshiba TC58TEG5DCLTA00 NAND: compile-tested only.
-- `nand-ecc-maximize` in U-Boot only follows the A10-class computation; on
-  H6/H616 it must follow Linux 7.3 before it goes upstream (see the notes in
-  patch 5).
+- `nand-ecc-maximize` in U-Boot on H6/H616 (it follows Linux 7.3 there too):
+  compile-tested only.
 
 ## Layout
 
 | Path                | What                                                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `patches/u-boot/`   | 16 patches on U-Boot v2026.10 (`git am`), with a cover letter. Fixes first, then MTD features, then the board. |
+| `patches/u-boot/`   | 21 patches on U-Boot `next` (`592f30997f6c`, 2026-12-03; `git am`), with a cover letter: the four series prepared for upstream, in order: sunxi NAND fixes, sun5i watchdog fixes, fastboot NAND flashing and UBI erase counters, the CHIP's NAND boot and SLC mode. |
 | `patches/linux/`    | 8 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode, bad block table on flash), the sun4i watchdog start fix, and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
 | `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console). |
 | `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC and the watchdog built in, UBI fastmap). |
@@ -158,9 +163,9 @@ this repository) and use `arm-linux-gnueabihf-`.
 ### U-Boot
 
 ```sh
-git clone https://source.denx.de/u-boot/u-boot.git
+git clone https://git.u-boot-project.org/u-boot/u-boot.git
 cd u-boot
-git checkout -b chip v2026.10
+git switch --detach 592f30997f6c     # next, 2026-12-03
 git am $(ls ../chip-mainline/patches/u-boot/*.patch | grep -v cover-letter)
 cd ../chip-mainline
 

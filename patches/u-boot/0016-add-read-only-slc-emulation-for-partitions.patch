@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:13:00 +0000
-Subject: [PATCH 13/16] mtd: Add read-only SLC emulation for partitions
+Date: Fri, 04 Dec 2026 16:15:00 +0000
+Subject: [PATCH 16/21] mtd: Add read-only SLC emulation for partitions
 
 UBI and UBIFS are only safe on an MLC NAND when the partition runs in
 SLC mode: only the first page of each pair is used, so programming a
@@ -31,8 +31,6 @@ registered without emulation and read-only, with an error message.
 Based on Linux commit 9e3307a16953 ("mtd: Add support for emulated
 SLC mode on MLC NANDs") and commit 1998053c8e80 ("mtd: partitions:
 ofpart: Parse the slc-mode property"), both by Boris Brezillon.
-
-Assisted-by: LLM
 ---
 Hello there,
 
@@ -43,6 +41,8 @@ formatted and filled the UBI partition in SLC mode (2 MiB
 eraseblocks, 2064384-byte LEBs), and U-Boot attaches that UBI
 read-only, loads the kernel and device tree from its UBIFS and boots
 the board from NAND.
+
+The next patch adds erase and writes, behind an option.
 
  cmd/mtdparts.c                 |    7 ++
  drivers/mtd/mtdpart.c          |  176 ++++++++++++++++++++++++++++++++++++++++
@@ -69,10 +69,10 @@ index 571b79f091d..d9d9d550f64 100644
  	if (*p == ',') {
  		if (size == SIZE_REMAINING) {
 diff --git a/drivers/mtd/mtdpart.c b/drivers/mtd/mtdpart.c
-index f3b7f1ee13c..7828e4db555 100644
+index b148ab0f7fa..7152573ba0e 100644
 --- a/drivers/mtd/mtdpart.c
 +++ b/drivers/mtd/mtdpart.c
-@@ -149,6 +149,12 @@ static int mtd_parse_partition(const char **_mtdparts,
+@@ -150,6 +150,12 @@ static int mtd_parse_partition(const char **_mtdparts,
  		mtdparts += 2;
  	}
  
@@ -85,7 +85,7 @@ index f3b7f1ee13c..7828e4db555 100644
  	/* Check for a potential next partition definition */
  	if (*mtdparts == ',') {
  		if (partition->size == MTD_SIZE_REMAINING) {
-@@ -511,6 +517,136 @@ static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
+@@ -512,6 +518,136 @@ static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
  	return res;
  }
  
@@ -207,9 +207,9 @@ index f3b7f1ee13c..7828e4db555 100644
 +}
 +
 +/* Size of a partition in the address space of its parent */
-+static uint64_t part_parent_size(struct mtd_info *part)
++static u64 part_parent_size(struct mtd_info *part)
 +{
-+	uint64_t size = part->size;
++	u64 size = part->size;
 +
 +	if (part->flags & MTD_SLC_ON_MLC_EMULATION) {
 +		do_div(size, part->erasesize);
@@ -222,7 +222,7 @@ index f3b7f1ee13c..7828e4db555 100644
  static inline void free_partition(struct mtd_info *p)
  {
  	kfree(p->name);
-@@ -579,7 +715,7 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
+@@ -580,7 +716,7 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
  
  	/* set up the MTD object for this partition */
  	slave->type = master->type;
@@ -231,7 +231,7 @@ index f3b7f1ee13c..7828e4db555 100644
  	slave->size = part->size;
  	slave->writesize = master->writesize;
  	slave->writebufsize = master->writebufsize;
-@@ -761,6 +897,40 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
+@@ -762,6 +898,40 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
  		}
  	}
  
@@ -242,7 +242,7 @@ index f3b7f1ee13c..7828e4db555 100644
 +		    ngroups < 2 || mtd_is_partition(master) ||
 +		    mtd_mod_by_eb(slave->offset, master) ||
 +		    mtd_mod_by_eb(slave->size, master)) {
-+			printk(KERN_ERR"mtd: partition \"%s\": SLC emulation needs eraseblock-aligned partitions of an MLC NAND with a known pairing scheme -- force read-only\n",
++			pr_err("mtd: partition \"%s\": SLC emulation needs eraseblock-aligned partitions of an MLC NAND with a known pairing scheme -- force read-only\n",
 +			       part->name);
 +			slave->flags &= ~(MTD_SLC_ON_MLC_EMULATION | MTD_WRITEABLE);
 +			goto out_register;
@@ -272,7 +272,7 @@ index f3b7f1ee13c..7828e4db555 100644
  out_register:
  	return slave;
  }
-@@ -875,7 +1045,7 @@ int add_mtd_partitions(struct mtd_info *master,
+@@ -876,7 +1046,7 @@ int add_mtd_partitions(struct mtd_info *master,
  
  		add_mtd_device(slave);
  
@@ -281,7 +281,7 @@ index f3b7f1ee13c..7828e4db555 100644
  	}
  
  	return 0;
-@@ -931,6 +1101,8 @@ int add_mtd_partitions_of(struct mtd_info *master)
+@@ -939,6 +1109,8 @@ int add_mtd_partitions_of(struct mtd_info *master)
  			part.mask_flags |= MTD_WRITEABLE;
  		if (ofnode_read_bool(child, "lock"))
  			part.mask_flags |= MTD_POWERUP_LOCK;

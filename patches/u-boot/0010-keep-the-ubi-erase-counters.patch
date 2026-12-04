@@ -1,0 +1,348 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 04 Dec 2026 16:09:00 +0000
+Subject: [PATCH 10/21] fastboot: nand: Keep the UBI erase counters
+
+UBI counts how often each eraseblock has been erased, in the EC header
+at its start, and wear-levels with those counters. 'fastboot erase'
+followed by 'fastboot flash' of a UBI image loses them: the erase
+wipes the headers, and the image brings its own, usually with counters
+of 0 from ubinize. The eraseblocks past the end of the image are left
+blank, and UBI gives them the mean of the others when it attaches.
+ubiformat in mtd-utils avoids this by reading the counters before it
+erases, and writing each one back, plus one, when it flashes an image.
+
+Do the same in fastboot's NAND backend, behind a new option,
+FASTBOOT_FLASH_NAND_UBI_EC:
+
+- Before 'fastboot erase' erases a partition, read the EC header of
+  each good eraseblock. If any is valid, keep the counters, and their
+  mean for the eraseblocks without one.
+- When a UBI image is then flashed to that partition, put the counter
+  plus one into each EC header that starts an eraseblock of the image,
+  stepping over bad blocks as nand_write_skip_bad() will, and fix up
+  the header CRC.
+- Then give each erased eraseblock past the end of the image an EC
+  header copied from the image's, so with the same image sequence
+  number and offsets, and its own counter plus one.
+
+Images that aren't UBI are written unchanged, and nothing changes
+without a 'fastboot erase' first in the same session, or with the
+option off. The option needs MTD_UBI for the UBI headers and CRC.
+---
+Hello there,
+
+tested on a NextThing Co. CHIP, flashing a 1.4 GB UBI image (677
+eraseblocks) into a 2032-eraseblock partition, and comparing Linux's
+per-eraseblock counters (debugfs detailed_erase_block_info) before and
+after. 'fastboot erase' printed "UBI: saved 2032 erase counters (mean
+0, max 2)", the flash "UBI: wrote 1355 erase counters past the image",
+stepping over the chip's 8 bad blocks and the 4 of its bad block
+table. That run used a build that added 7 more on purpose, to put back
+cycles lost to an earlier plain erase: afterwards 2024 counters were
+exactly 8 higher, and the other 8 one more, the eraseblocks UBI and
+UBIFS had erased again while booting. U-Boot and Linux attach the
+result without complaints.
+
+The partition there is in SLC mode, which needs my CHIP NAND series,
+but this patch doesn't depend on it.
+
+ drivers/fastboot/Kconfig   |   13 +++
+ drivers/fastboot/fb_nand.c |  221 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 233 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/fastboot/Kconfig b/drivers/fastboot/Kconfig
+index b56cd4fafb3..3642a053c3b 100644
+--- a/drivers/fastboot/Kconfig
++++ b/drivers/fastboot/Kconfig
+@@ -198,6 +198,19 @@ config FASTBOOT_FLASH_NAND_TRIMFFS
+ 	  When flashing NAND enable the DROP_FFS flag to drop trailing all-0xff
+ 	  pages.
+ 
++config FASTBOOT_FLASH_NAND_UBI_EC
++	bool "Keep the UBI erase counters when flashing NAND"
++	depends on FASTBOOT_FLASH_NAND && MTD_UBI
++	help
++	  UBI counts how often each eraseblock has been erased, in the EC
++	  header at its start, and erasing the partition loses the counts.
++	  With this option, as ubiformat does, "fastboot erase" of a NAND
++	  partition holding UBI reads the counters first, and "fastboot flash"
++	  of a UBI image then writes each eraseblock's counter, plus one for
++	  the erase, into the image's EC headers. The erased eraseblocks past
++	  the end of the image get an EC header of their own with their
++	  counter, so that UBI doesn't count them as new.
++
+ config FASTBOOT_MMC_BOOT_SUPPORT
+ 	bool "Enable EMMC_BOOT flash/erase"
+ 	depends on FASTBOOT_FLASH_MMC
+diff --git a/drivers/fastboot/fb_nand.c b/drivers/fastboot/fb_nand.c
+index c022e87bd86..079efd93a92 100644
+--- a/drivers/fastboot/fb_nand.c
++++ b/drivers/fastboot/fb_nand.c
+@@ -15,6 +15,12 @@
+ #include <jffs2/jffs2.h>
+ #include <nand.h>
+ 
++#include <malloc.h>
++#include <linux/crc32.h>
++#include <linux/math64.h>
++#include <linux/string.h>
++#include "../mtd/ubi/ubi-media.h"
++
+ struct fb_nand_sparse {
+ 	struct mtd_info		*mtd;
+ 	struct part_info	*part;
+@@ -65,6 +71,204 @@ static int fb_nand_lookup(const char *partname,
+ 	return 0;
+ }
+ 
++/*
++ * UBI keeps an erase counter in the EC header at the start of each
++ * eraseblock, and erasing the partition loses it. As ubiformat does, an
++ * erase of a partition holding UBI saves the counters first, and a UBI image
++ * flashed after it gets them back, plus one for the erase: in the image's EC
++ * headers, and in EC headers of their own for the eraseblocks past its end.
++ */
++#define FB_UBI_NO_EC	(~0ULL)
++
++static struct {
++	struct mtd_info *mtd;		/* partition the counters belong to */
++	u64 offset;
++	u32 count;			/* eraseblocks in it */
++	u64 *ec;			/* FB_UBI_NO_EC: bad, or no EC header */
++	u64 mean;			/* for the eraseblocks without one */
++	struct ubi_ec_hdr hdr;		/* the image's, for those past its end */
++	bool have_hdr;
++	bool tail_done;
++} fb_ubi;
++
++static bool fb_ubi_hdr_valid(const struct ubi_ec_hdr *hdr)
++{
++	return be32_to_cpu(hdr->magic) == UBI_EC_HDR_MAGIC &&
++	       be32_to_cpu(hdr->hdr_crc) ==
++			crc32(UBI_CRC32_INIT, hdr, UBI_EC_HDR_SIZE_CRC) &&
++	       be64_to_cpu(hdr->ec) <= UBI_MAX_ERASECOUNTER;
++}
++
++static void fb_ubi_set_ec(struct ubi_ec_hdr *hdr, u64 ec)
++{
++	hdr->ec = cpu_to_be64(ec);
++	hdr->hdr_crc = cpu_to_be32(crc32(UBI_CRC32_INIT, hdr,
++					 UBI_EC_HDR_SIZE_CRC));
++}
++
++static void fb_ubi_forget(void)
++{
++	free(fb_ubi.ec);
++	memset(&fb_ubi, 0, sizeof(fb_ubi));
++}
++
++static bool fb_ubi_active(struct mtd_info *mtd, struct part_info *part)
++{
++	return CONFIG_IS_ENABLED(FASTBOOT_FLASH_NAND_UBI_EC) && fb_ubi.ec &&
++	       fb_ubi.mtd == mtd && fb_ubi.offset == part->offset;
++}
++
++/* Before @part is erased: save its erase counters, if it holds UBI */
++static void fb_ubi_save(struct mtd_info *mtd, struct part_info *part)
++{
++	struct ubi_ec_hdr hdr;
++	u64 sum = 0, top = 0;
++	u32 i, known = 0;
++	size_t retlen;
++	int ret;
++
++	fb_ubi_forget();
++	fb_ubi.count = mtd_div_by_eb(part->size, mtd);
++	fb_ubi.ec = malloc(fb_ubi.count * sizeof(*fb_ubi.ec));
++	if (!fb_ubi.ec) {
++		printf("UBI: no memory to save the erase counters\n");
++		fb_ubi_forget();
++		return;
++	}
++
++	for (i = 0; i < fb_ubi.count; i++) {
++		loff_t ofs = part->offset + (loff_t)i * mtd->erasesize;
++
++		fb_ubi.ec[i] = FB_UBI_NO_EC;
++		if (mtd_block_isbad(mtd, ofs))
++			continue;
++		ret = mtd_read(mtd, ofs, sizeof(hdr), &retlen, (u_char *)&hdr);
++		if ((ret && ret != -EUCLEAN) || retlen != sizeof(hdr) ||
++		    !fb_ubi_hdr_valid(&hdr))
++			continue;
++		fb_ubi.ec[i] = be64_to_cpu(hdr.ec);
++		sum += fb_ubi.ec[i];
++		top = max(top, fb_ubi.ec[i]);
++		known++;
++	}
++
++	if (!known) {
++		fb_ubi_forget();
++		return;
++	}
++
++	fb_ubi.mtd = mtd;
++	fb_ubi.offset = part->offset;
++	fb_ubi.mean = div_u64(sum, known);
++	printf("UBI: saved %u erase counters (mean %llu, max %llu)\n",
++	       known, fb_ubi.mean, top);
++}
++
++/* The counter of the eraseblock at @ofs, plus one for the erase */
++static u64 fb_ubi_next_ec(struct mtd_info *mtd, loff_t ofs)
++{
++	u64 ec = fb_ubi.ec[mtd_div_by_eb(ofs - fb_ubi.offset, mtd)];
++
++	if (ec == FB_UBI_NO_EC)
++		ec = fb_ubi.mean;
++
++	return min_t(u64, ec + 1, UBI_MAX_ERASECOUNTER);
++}
++
++/*
++ * Before @len bytes of @buf are written at @ofs: give the EC headers that
++ * start an eraseblock the counter of the eraseblock they will land in,
++ * stepping over bad eraseblocks as nand_write_skip_bad() does.
++ */
++static void fb_ubi_patch(struct mtd_info *mtd, struct part_info *part,
++			 u8 *buf, loff_t ofs, size_t len)
++{
++	loff_t end = part->offset + part->size;
++	size_t done = 0;
++
++	while (done < len && ofs < end) {
++		loff_t eb = ofs - mtd_mod_by_eb(ofs, mtd);
++		size_t in_eb = mtd->erasesize - (ofs - eb);
++		struct ubi_ec_hdr *hdr = (struct ubi_ec_hdr *)(buf + done);
++
++		if (mtd_block_isbad(mtd, eb)) {
++			ofs = eb + mtd->erasesize;
++			continue;
++		}
++
++		if (ofs == eb && len - done >= UBI_EC_HDR_SIZE &&
++		    fb_ubi_hdr_valid(hdr)) {
++			if (!fb_ubi.have_hdr) {
++				fb_ubi.hdr = *hdr;
++				fb_ubi.have_hdr = true;
++			}
++			fb_ubi_set_ec(hdr, fb_ubi_next_ec(mtd, eb));
++		}
++
++		in_eb = min_t(size_t, in_eb, len - done);
++		done += in_eb;
++		ofs += in_eb;
++	}
++}
++
++/*
++ * After a UBI image of @size bytes was flashed: write an EC header like the
++ * image's, with the saved counter, into each erased eraseblock past its end.
++ */
++static void fb_ubi_write_tail(struct mtd_info *mtd, struct part_info *part,
++			      u64 size)
++{
++	loff_t ofs = part->offset, end = part->offset + part->size;
++	u32 written = 0, failed = 0;
++	size_t retlen;
++	u8 *page;
++
++	if (!fb_ubi.have_hdr || fb_ubi.tail_done)
++		return;
++	fb_ubi.tail_done = true;
++
++	/* the eraseblocks the image went to, bad ones stepped over */
++	while (size && ofs < end) {
++		if (!mtd_block_isbad(mtd, ofs))
++			size -= min_t(u64, size, mtd->erasesize);
++		ofs += mtd->erasesize;
++	}
++
++	page = malloc(mtd->writesize);
++	if (!page) {
++		printf("UBI: no memory to write the erase counters\n");
++		return;
++	}
++
++	for (; ofs < end; ofs += mtd->erasesize) {
++		struct ubi_ec_hdr *hdr = (struct ubi_ec_hdr *)page;
++		int ret;
++
++		if (mtd_block_isbad(mtd, ofs))
++			continue;
++
++		/* leave alone what isn't erased */
++		ret = mtd_read(mtd, ofs, mtd->writesize, &retlen, page);
++		if ((ret && ret != -EUCLEAN) ||
++		    memchr_inv(page, 0xff, mtd->writesize))
++			continue;
++
++		*hdr = fb_ubi.hdr;
++		fb_ubi_set_ec(hdr, fb_ubi_next_ec(mtd, ofs));
++		ret = mtd_write(mtd, ofs, mtd->writesize, &retlen, page);
++		if (ret || retlen != mtd->writesize)
++			failed++;
++		else
++			written++;
++	}
++	free(page);
++
++	printf("UBI: wrote %u erase counters past the image", written);
++	if (failed)
++		printf(", %u failed", failed);
++	printf("\n");
++}
++
+ static int _fb_nand_erase(struct mtd_info *mtd, struct part_info *part)
+ {
+ 	nand_erase_options_t opts;
+@@ -75,6 +279,9 @@ static int _fb_nand_erase(struct mtd_info *mtd, struct part_info *part)
+ 	opts.length = part->size;
+ 	opts.quiet = 1;
+ 
++	if (CONFIG_IS_ENABLED(FASTBOOT_FLASH_NAND_UBI_EC))
++		fb_ubi_save(mtd, part);
++
+ 	printf("Erasing blocks 0x%llx to 0x%llx\n",
+ 	       part->offset, part->offset + part->size);
+ 
+@@ -98,6 +305,9 @@ static int _fb_nand_write(struct mtd_info *mtd, struct part_info *part,
+ 	flags |= WITH_DROP_FFS;
+ #endif
+ 
++	if (fb_ubi_active(mtd, part))
++		fb_ubi_patch(mtd, part, buffer, offset, length);
++
+ 	return nand_write_skip_bad(mtd, offset, &length, written,
+ 				   part->size - (offset - part->offset),
+ 				   buffer, flags);
+@@ -225,8 +435,15 @@ void fastboot_nand_flash_write(const char *cmd, void *download_buffer,
+ 		sparse.priv = &sparse_priv;
+ 		ret = write_sparse_image(&sparse, cmd, download_buffer,
+ 					 response);
+-		if (!ret)
++		if (!ret) {
++			sparse_header_t *s = download_buffer;
++
++			if (fb_ubi_active(mtd, part))
++				fb_ubi_write_tail(mtd, part,
++						  (u64)le32_to_cpu(s->total_blks) *
++						  le32_to_cpu(s->blk_sz));
+ 			fastboot_okay(NULL, response);
++		}
+ 	} else {
+ 		printf("Flashing raw image at offset 0x%llx\n",
+ 		       part->offset);
+@@ -236,6 +453,8 @@ void fastboot_nand_flash_write(const char *cmd, void *download_buffer,
+ 
+ 		printf("........ wrote %u bytes to '%s'\n",
+ 		       download_bytes, part->name);
++		if (!ret && fb_ubi_active(mtd, part))
++			fb_ubi_write_tail(mtd, part, download_bytes);
+ 	}
+ 
+ 	if (ret) {
+-- 
+2.56.1
+

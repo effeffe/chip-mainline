@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 04 Dec 2026 16:07:00 +0000
+Subject: [PATCH 08/21] lib: image-sparse: Cap the bounce buffer at 8 MiB
+
+write_sparse_chunk_raw() copies each raw chunk through an aligned
+bounce buffer of FASTBOOT_MAX_BLK_WRITE blocks. That is a block count,
+16384, which makes an 8 MiB buffer with 512-byte blocks. But the
+sparse block size is the storage's, and for NAND it's the page size:
+32 MiB with 2 KiB pages, and 256 MiB with the 16 KiB pages of the MLC
+NAND on the NextThing Co. CHIP. There memalign() fails on the 64 MiB
+malloc pool, and every 'fastboot flash' of a sparse image fails with
+"error writing the image" before anything is written.
+
+Size the buffer in bytes instead, FASTBOOT_MAX_BLK_WRITE * 512 bytes
+but at least one block, so that it stays at 8 MiB. Nothing changes
+for 512-byte blocks.
+
+Fixes: 62649165cb02 ("lib: sparse: Make CHUNK_TYPE_RAW buffer aligned")
+---
+Hello there,
+
+found when flashing a 1.4 GB UBI image into the CHIP's NAND with
+fastboot: the first 30 MiB piece failed right away. With this patch
+all 46 pieces were written, in two full runs, and the board boots from
+the result.
+
+ lib/image-sparse.c |    9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/lib/image-sparse.c b/lib/image-sparse.c
+index 48e5d8ee869..63fa26799be 100644
+--- a/lib/image-sparse.c
++++ b/lib/image-sparse.c
+@@ -55,7 +55,14 @@ static lbaint_t write_sparse_chunk_raw(struct sparse_storage *info,
+ 				       char *response)
+ {
+ 	lbaint_t n = blkcnt, write_blks, blks = 0;
+-	lbaint_t aligned_buf_blks = FASTBOOT_MAX_BLK_WRITE;
++	/*
++	 * FASTBOOT_MAX_BLK_WRITE blocks of 512 bytes, an 8 MiB bounce buffer.
++	 * Keep that size for larger blocks: with the 16 KiB pages of some NAND
++	 * the block count alone would ask malloc for 256 MiB.
++	 */
++	lbaint_t aligned_buf_blks = max_t(lbaint_t, 1,
++					  FASTBOOT_MAX_BLK_WRITE * 512 /
++					  info->blksz);
+ 	uint32_t *aligned_buf = NULL;
+ 
+ 	if (CONFIG_IS_ENABLED(SYS_DCACHE_OFF)) {
+-- 
+2.56.1
+

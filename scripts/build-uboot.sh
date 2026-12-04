@@ -7,8 +7,8 @@
 #                                         plus configs/u-boot/nand-boot.config
 #   OUT=/some/dir scripts/build-uboot.sh [fragment]
 #
-# U_BOOT is a U-Boot v2026.10 tree with patches/u-boot applied (default:
-# ../u-boot next to this repository). CROSS_COMPILE defaults to
+# U_BOOT is a U-Boot tree, next at 592f30997f6c, with patches/u-boot applied
+# (default: ../u-boot next to this repository). CROSS_COMPILE defaults to
 # arm-linux-gnueabihf-, JOBS to the number of CPUs minus 2.
 #
 # configs/CHIP_defconfig is the source of truth: it is re-applied on every run

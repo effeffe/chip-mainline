@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:15:00 +0000
-Subject: [PATCH 15/16] configs: CHIP: Enable raw NAND and UBI
+Date: Fri, 04 Dec 2026 16:19:00 +0000
+Subject: [PATCH 20/21] configs: CHIP: Enable raw NAND and UBI
 
 With the NAND controller in the device tree, enable the MTD and raw
 NAND stack on the NextThing Co. CHIP: MTD, DM_MTD (the sunxi driver
@@ -36,8 +36,6 @@ plug signal and tried to read EDID from hardware that isn't there,
 printing "DDC: timeout reading EDID" three times and losing more than
 a second at every boot, before falling back to the composite output,
 which stays the video console.
-
-Assisted-by: LLM
 ---
 Hello there,
 

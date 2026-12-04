@@ -12,8 +12,9 @@
 #                                           (BIN=$U_BOOT/build-chip-fel-debug/... scripts/fel-uboot.sh)
 #                                           START=<chunk> resumes; log + CRCs go to logs/
 #
-# sunxi-tools 1.4.2 (Arch package) loads v2026.10 fine but cannot pass the script
-# address (it rejects SPL header version 3), so 'run' silently skips the script.
+# sunxi-tools 1.4.2 (Arch package) loads v2026.10 and next fine but cannot pass
+# the script address (it rejects SPL header version 3, which both have), so 'run'
+# silently skips the script.
 #
 # Before 'run' or 'fastboot':
 #  - USB stick in the CHIP's USB-A port: empty, FAT32, first partition, >= 10 GB free.

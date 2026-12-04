@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Filippo Falezza <effeffe99@gmail.com>
+Date: Fri, 04 Dec 2026 16:08:00 +0000
+Subject: [PATCH 09/21] fastboot: nand: Count bad blocks in reserve()
+
+A sparse image describes skipped areas with DONT_CARE chunks, and
+write_sparse_image() asks the storage's reserve() callback how many
+blocks such a chunk takes, so that the next chunk lands at the right
+place. On NAND, fb_nand_sparse_write() writes with
+nand_write_skip_bad(), which steps over bad eraseblocks and counts
+them in what it returns, but fb_nand_sparse_reserve() is still the
+stub from when reserve() was added: it returns blkcnt, with a TODO to
+count the bad blocks. After a DONT_CARE chunk that spans a bad
+eraseblock, the next chunk is written one eraseblock earlier than it
+should be, and so is everything after it.
+
+Walk the eraseblocks of the reserved area the way nand_write_skip_bad()
+does, stepping over bad ones, and return the space used, bad
+eraseblocks included.
+
+Fixes: 2c72404687f1 ("fastboot: sparse: implement reserve()")
+---
+Hello there,
+
+the area I flashed on the CHIP has no bad blocks, so on hardware only
+the path without them ran: 46 sparse pieces of a 1.4 GB image, each
+starting with a DONT_CARE chunk up to its data, all landed in place.
+The bad block path follows nand_write_skip_bad() and is untested.
+
+ drivers/fastboot/fb_nand.c |   35 ++++++++++++++++++++++++-----------
+ 1 file changed, 24 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/fastboot/fb_nand.c b/drivers/fastboot/fb_nand.c
+index 1d8db1c8b11..c022e87bd86 100644
+--- a/drivers/fastboot/fb_nand.c
++++ b/drivers/fastboot/fb_nand.c
+@@ -130,20 +130,33 @@ static lbaint_t fb_nand_sparse_write(struct sparse_storage *info,
+ static lbaint_t fb_nand_sparse_reserve(struct sparse_storage *info,
+ 		lbaint_t blk, lbaint_t blkcnt)
+ {
+-	int bad_blocks = 0;
+-
+-/*
+- * TODO - implement a function to determine the total number
+- * of blocks which must be used in order to reserve the specified
+- * number ("blkcnt") of "good-blocks", starting at "blk"...
+- * ( possibly something like the "check_skip_len()" function )
+- */
++	struct fb_nand_sparse *sparse = info->priv;
++	struct mtd_info *mtd = sparse->mtd;
++	loff_t end = sparse->part->offset + sparse->part->size;
++	loff_t ofs = (loff_t)blk * info->blksz;
++	u64 left = (u64)blkcnt * info->blksz;
++	u64 used = 0;
+ 
+ 	/*
+-	 * the return value must be 'blkcnt' ("good-blocks") plus the
+-	 * number of "bad-blocks" encountered within this space...
++	 * Skip "blkcnt" good blocks' worth of space, stepping over bad
++	 * eraseblocks the way nand_write_skip_bad() does for the data, so
++	 * that the next chunk lands where it would have without the gap.
++	 * Returns the space used in blocks, bad eraseblocks included.
+ 	 */
+-	return blkcnt + bad_blocks;
++	while (left && ofs < end) {
++		loff_t eb = ofs & ~(loff_t)(mtd->erasesize - 1);
++		u64 in_eb = mtd->erasesize - (ofs - eb);
++
++		if (!mtd_block_isbad(mtd, eb)) {
++			if (in_eb > left)
++				in_eb = left;
++			left -= in_eb;
++		}
++		used += in_eb;
++		ofs += in_eb;
++	}
++
++	return used / info->blksz;
+ }
+ 
+ /**
+-- 
+2.56.1
+

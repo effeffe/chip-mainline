@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Filippo Falezza <effeffe99@gmail.com>
-Date: Fri, 27 Nov 2026 18:06:00 +0000
-Subject: [PATCH 06/16] mtd: rawnand: sunxi_spl: Fix max ECC strength
+Date: Fri, 04 Dec 2026 16:04:00 +0000
+Subject: [PATCH 05/21] mtd: rawnand: sunxi_spl: Fix max ECC strength
 
 The SPL NAND driver finds the ECC configuration of a page by trying
 strengths until a read decodes, and nand_max_ecc_strength() gives the
@@ -35,7 +35,6 @@ only more permissive, and the search still walks down until a read
 decodes.
 
 Fixes: dbed35acee32 ("mtd: rawnand: sunxi: introduce variable user data length")
-Assisted-by: LLM
 ---
 Hello there,
 
