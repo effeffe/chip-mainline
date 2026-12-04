@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: (GPL-2.0-or-later OR MIT)
+/*
+ * NextThing Co. HDMI DIP (DIP vendor 0x9d011a, product 3): a Chrontel CH7033
+ * encoder on I2C1 at 0x76, fed by the R8's 16-bit RGB LCD output.
+ *
+ * Ported from NTC's 4.4 overlay (dip-9d011a-3.dtbo) to the mainline
+ * "chrontel,ch7033" binding, which also wants the output side described: an
+ * HDMI type A connector here. NTC's overlay doesn't say how the monitor's DDC
+ * is wired, so the connector has no ddc-i2c-bus. Needs
+ * CONFIG_DRM_CHRONTEL_CH7033. Not tested: no HDMI DIP here.
+ */
+
+/dts-v1/;
+/plugin/;
+
+&{/} {
+	hdmi-connector {
+		compatible = "hdmi-connector";
+		type = "a";
+
+		port {
+			hdmi_con_in: endpoint {
+				remote-endpoint = <&ch7033_out>;
+			};
+		};
+	};
+};
+
+&i2c1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	hdmi-encoder@76 {
+		compatible = "chrontel,ch7033";
+		reg = <0x76>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				ch7033_in: endpoint {
+					remote-endpoint = <&tcon0_out_hdmi>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				ch7033_out: endpoint {
+					remote-endpoint = <&hdmi_con_in>;
+				};
+			};
+		};
+	};
+};
+
+&tcon0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&lcd_rgb565_pins>;
+};
+
+&tcon0_out {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	tcon0_out_hdmi: endpoint@0 {
+		reg = <0>;
+		remote-endpoint = <&ch7033_in>;
+	};
+};

@@ -60,7 +60,11 @@ the NAND.
   did: a U-Boot loaded over FEL runs fastboot and writes a UBI image into the
   UBI partition in SLC mode (`scripts/fel-flash-ubi.sh`), keeping each
   eraseblock's erase counter as `ubiformat` does. A 1.4 GB image takes about
-  7 minutes; U-Boot and Linux boot from the result.
+  7 minutes; U-Boot and Linux boot from the result;
+- DIPs: U-Boot reads a DIP's 1-wire EEPROM and applies its overlay from
+  `/boot/dtbs/overlays/` (`extension scan` in `boot.cmd`). With the VGA DIP:
+  found, `dip-9d011a-2.dtbo` applied at boot, and Linux's `sun4i-drm` binds
+  the VGA output (no monitor tried yet).
 
 MLC and SLC on the same system, both still at ONFI mode 0 (128 MiB of random
 data, cold cache for the read):
@@ -149,6 +153,9 @@ Not tested yet, or known problems:
   second boot writes the fastmap, and from the third on UBI attaches from it.
 - fastboot over a bad block inside an area the sparse image skips: untested,
   the flashed area has no bad blocks.
+- The PocketCHIP and HDMI DIP overlays: ported from NextThing Co.'s, they
+  apply to the DTB but haven't run on hardware. The HDMI one has no DDC for
+  the monitor, as NTC's overlay doesn't say how it's wired.
 
 ## Layout
 
@@ -157,9 +164,10 @@ Not tested yet, or known problems:
 | `patches/u-boot/`   | 21 patches on U-Boot `next` (`592f30997f6c`, 2026-12-03; `git am`), with a cover letter: the four series prepared for upstream, in order: sunxi NAND fixes, sun5i watchdog fixes, fastboot NAND flashing and UBI erase counters, the CHIP's NAND boot and SLC mode. |
 | `patches/linux/`    | 8 patches on Linux v7.3.6: datasheet timings for the Hynix NAND, the `r8723bs` fix, board DT (I2C1, LED, NAND in SLC mode, bad block table on flash), the sun4i watchdog start fix, and a `LOCAL` opt-in for plain MLC (`ubi.allow_mlc`). |
 | `configs/u-boot/`   | U-Boot config fragments: `nand-boot` (boot from UBIFS, SLC), `nand-boot-mlc` (the same on plain MLC, opt-in), `fel-debug` (fastboot console), `fel-acm` (USB serial console), `fel-flash` (fastboot flashing of the UBI partition in SLC mode). |
-| `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC and the watchdog built in, UBI fastmap). |
-| `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in).   |
-| `scripts/`          | Build, FEL, fastboot-console, fastboot flashing, NAND backup and NAND image scripts.                        |
+| `configs/linux/`    | The changes on top of Arch Linux ARM's kernel configuration (the AXP209 ADC and the watchdog built in, UBI fastmap, the HDMI DIP's encoder). |
+| `boot/`             | The boot scripts U-Boot runs from the root filesystem: `boot.cmd` (SLC) and `boot-mlc.cmd` (MLC opt-in). Both apply the overlay of the DIP they find. |
+| `dts/overlays/`     | Overlays for NextThing Co.'s DIPs, ported from their 4.4 ones to mainline bindings: PocketCHIP (`dip-9d011a-1`; `-1-48` for the older keyboard, to install under the `-1` name), VGA (`-2`), HDMI (`-3`). |
+| `scripts/`          | Build, DIP overlay, FEL, fastboot-console, fastboot flashing, NAND backup and NAND image scripts.           |
 | `tools/nand/`       | Helpers for raw NAND dumps (descrambling, UBI headers, page maps, pairing checks) and the speed tests: `nandtest.sh` (raw reads), `nandwtest.sh` (raw write on the unused `env` block), `rootfs-test.sh` (UBIFS). |
 | `brom/`             | Notes on the R8 BootROM, and the Ghidra and Python scripts used to analyse it (not the dump itself).        |
 
@@ -203,11 +211,22 @@ curl -o build-chip/.config \
 scripts/kconfig/merge_config.sh -m -O build-chip build-chip/.config \
     ../chip-mainline/configs/linux/chip.config
 make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- O=build-chip olddefconfig
-make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- O=build-chip -j$(nproc) zImage modules dtbs
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- O=build-chip DTC_FLAGS=-@ -j$(nproc) zImage modules dtbs
 ```
 
 The last patch (`LOCAL: ubi: ...`) only adds the `ubi.allow_mlc` opt-in for
 plain MLC; without that parameter UBI behaves exactly as upstream.
+`DTC_FLAGS=-@` keeps the symbols in the DTB, which the DIP overlays need.
+
+### DIP overlays
+
+```sh
+scripts/build-overlays.sh              # -> build/overlays/dip-*.dtbo
+```
+
+It takes the dt-bindings headers from the Linux tree in `$LINUX` (default
+`../linux`) and applies every overlay to the DTB built above with
+`fdtoverlay`, which fails if a label it uses is missing.
 
 ## Putting it on the NAND
 
@@ -228,8 +247,9 @@ NextThing Co.'s stock image can be flashed back with `scripts/flash-stock.sh`.
    rsync -aHAXx --numeric-ids / /mnt/
    ```
 
-   Install the kernel as `/boot/zImage-7.3.6-chip` and the DTB as
-   `/boot/dtbs/sun5i-r8-chip-7.3.6.dtb`, copy `boot/boot.cmd` to
+   Install the kernel as `/boot/zImage-7.3.6-chip`, the DTB as
+   `/boot/dtbs/sun5i-r8-chip-7.3.6.dtb` and the DIP overlays in
+   `/boot/dtbs/overlays/`, copy `boot/boot.cmd` to
    `/boot/boot.cmd`, and on the CHIP run
    `mkimage -A arm -T script -C none -n "CHIP NAND boot" -d /boot/boot.cmd /boot/boot.scr`.
 

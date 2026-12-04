@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: (GPL-2.0-or-later OR MIT)
+/*
+ * NextThing Co. VGA DIP (DIP vendor 0x9d011a, product 2): a resistor DAC on
+ * the R8's 16-bit RGB LCD output, with the monitor's DDC on I2C1.
+ *
+ * Ported from NTC's 4.4 overlay (dip-9d011a-2.dtbo, "dumb-vga-bridge") to
+ * mainline bindings: a "dumb-vga-dac" bridge followed by a VGA connector,
+ * which now carries the DDC bus. U-Boot applies this when it finds the DIP
+ * ("extension scan").
+ */
+
+/dts-v1/;
+/plugin/;
+
+&{/} {
+	vga-dac {
+		compatible = "dumb-vga-dac";
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				vga_dac_in: endpoint {
+					remote-endpoint = <&tcon0_out_vga>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				vga_dac_out: endpoint {
+					remote-endpoint = <&vga_con_in>;
+				};
+			};
+		};
+	};
+
+	vga-connector {
+		compatible = "vga-connector";
+		ddc-i2c-bus = <&i2c1>;
+
+		port {
+			vga_con_in: endpoint {
+				remote-endpoint = <&vga_dac_out>;
+			};
+		};
+	};
+};
+
+&i2c1 {
+	status = "okay";
+};
+
+&tcon0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&lcd_rgb565_pins>;
+};
+
+&tcon0_out {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	tcon0_out_vga: endpoint@0 {
+		reg = <0>;
+		remote-endpoint = <&vga_dac_in>;
+	};
+};

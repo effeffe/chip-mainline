@@ -2,4 +2,6 @@
 /logs/
 # Build output, if a tree is built inside the repository
 build-*/
+# DIP overlays from scripts/build-overlays.sh
+/build/
 __pycache__/

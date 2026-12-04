@@ -21,6 +21,16 @@ setenv bootargs console=ttyS0,115200 ubi.mtd=rootfs,0,10,0,1 ubi.fm_autoconvert=
 
 ubifsload ${kernel_addr_r} /boot/zImage-7.3.6-chip
 ubifsload ${fdt_addr_r} /boot/dtbs/sun5i-r8-chip-7.3.6.dtb
+
+# DIPs: U-Boot reads each DIP's 1-wire EEPROM and applies the matching
+# /boot/dtbs/overlays/dip-<vendor>-<product>.dtbo to the DTB. Nothing happens
+# without a DIP, or if its overlay file is missing.
+fdt addr ${fdt_addr_r}
+setenv extension_overlay_addr 0x43400000
+setenv extension_overlay_cmd 'ubifsload ${extension_overlay_addr} /boot/dtbs/overlays/${extension_overlay_name}'
+extension scan
+extension apply all
+
 # Arm the SoC watchdog (16 s) right before the kernel. The kernel has sunxi_wdt
 # built in (configs/linux/chip.config): it finds the watchdog running and keeps
 # it fed until userspace opens /dev/watchdog, so only a hang resets the board.
