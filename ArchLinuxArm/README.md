@@ -70,3 +70,6 @@ If you are using precompiled in u-boot, run
 ```
 BIN=u-boot/fel-flash/u-boot-sunxi-with-spl.bin ../scripts/fel-flash-ubi.sh ArchLinuxARM.ubi.sparse
 ```
+
+## Notes
+Please look at Configurations.md for suggested configs and setups
