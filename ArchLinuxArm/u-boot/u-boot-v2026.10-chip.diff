@@ -1,0 +1,1637 @@
+diff --git a/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi b/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+new file mode 100644
+index 00000000000..408fac59faf
+--- /dev/null
++++ b/arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+@@ -0,0 +1,37 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * U-Boot additions for the NextThing Co. CHIP (Allwinner R8).
++ *
++ * The upstream (Linux) DT has no NAND node, because mainline Linux UBI
++ * refuses MLC NAND unless the partition is in SLC mode.
++ *
++ * The CHIP shipped with two MLC NANDs, so the ECC strength is not pinned:
++ * "nand-ecc-maximize" picks the strongest ECC with 1 KiB steps that fits the
++ * OOB area. That gives 56 bits on the 8 GiB Hynix H27UCG8T2ETR-BC (1664 OOB
++ * bytes per 16 KiB page), the strength the NTC images use, and 40 bits on the
++ * 4 GiB Toshiba TC58TEG5DCLTA00 (1280 OOB bytes). The ID tables do not agree
++ * on the Hynix part (56 bits in U-Boot, 40 in Linux), while the Linux sunxi
++ * driver computes the same maximum, so both see the same layout.
++ *
++ * "nand-on-flash-bbt", as in the Linux DT: the bad block table lives in the
++ * last blocks of the chip instead of being rebuilt by reading every block at
++ * each probe. When no table is found, the NAND core writes one there during
++ * probe, so those blocks must not hold anything else (they show up as bad
++ * blocks to UBI).
++ */
++
++#include "sunxi-u-boot.dtsi"
++
++&nfc {
++	pinctrl-names = "default";
++	pinctrl-0 = <&nand_pins>, <&nand_cs0_pin>, <&nand_rb0_pin>;
++	status = "okay";
++
++	nand@0 {
++		reg = <0>;
++		allwinner,rb = <0>;
++		nand-ecc-mode = "hw";
++		nand-ecc-maximize;
++		nand-on-flash-bbt;
++	};
++};
+diff --git a/board/sunxi/MAINTAINERS b/board/sunxi/MAINTAINERS
+index 775d0f7ae83..bbcf0926136 100644
+--- a/board/sunxi/MAINTAINERS
++++ b/board/sunxi/MAINTAINERS
+@@ -27,6 +27,7 @@ F:	configs/Auxtek-T003_defconfig
+ F:	configs/Auxtek-T004_defconfig
+ F:	configs/CHIP_defconfig
+ F:	configs/CHIP_pro_defconfig
++F:	arch/arm/dts/sun5i-r8-chip-u-boot.dtsi
+ F:	configs/difrnce_dit4350_defconfig
+ F:	configs/Empire_electronix_d709_defconfig
+ F:	configs/Empire_electronix_m712_defconfig
+diff --git a/cmd/mtdparts.c b/cmd/mtdparts.c
+index 571b79f091d..d9d9d550f64 100644
+--- a/cmd/mtdparts.c
++++ b/cmd/mtdparts.c
+@@ -657,6 +657,13 @@ static int part_parse(const char *const partdef, const char **ret, struct part_i
+ 		p += 2;
+ 	}
+ 
++	/*
++	 * SLC emulation is handled by the MTD partitions (drivers/mtd/mtdpart.c);
++	 * the partitions defined here keep the raw (MLC) offsets and sizes.
++	 */
++	if (strncmp(p, "slc", 3) == 0)
++		p += 3;
++
+ 	/* check for next partition definition */
+ 	if (*p == ',') {
+ 		if (size == SIZE_REMAINING) {
+diff --git a/configs/CHIP_defconfig b/configs/CHIP_defconfig
+index 70d2cfa563d..44f77ab088b 100644
+--- a/configs/CHIP_defconfig
++++ b/configs/CHIP_defconfig
+@@ -4,15 +4,28 @@ CONFIG_DEFAULT_DEVICE_TREE="allwinner/sun5i-r8-chip"
+ CONFIG_SPL=y
+ CONFIG_MACH_SUN5I=y
+ CONFIG_DRAM_TIMINGS_DDR3_800E_1066G_1333J=y
++# CONFIG_VIDEO_HDMI is not set
+ CONFIG_VIDEO_COMPOSITE=y
+ CONFIG_CHIP_DIP_SCAN=y
+ CONFIG_SPL_I2C=y
+ CONFIG_CMD_DFU=y
++CONFIG_CMD_MTD=y
++CONFIG_CMD_MTDPARTS=y
++CONFIG_MTDIDS_DEFAULT="nand0=sunxi-nand.0"
++CONFIG_MTDPARTS_DEFAULT="mtdparts=sunxi-nand.0:4m(spl),4m(spl-backup),4m(uboot),4m(env),-(UBI)slc"
+ CONFIG_DFU_RAM=y
+ CONFIG_SYS_I2C_MVTWSI=y
+ CONFIG_SYS_I2C_SLAVE=0x7f
+ CONFIG_SYS_I2C_SPEED=400000
+ # CONFIG_MMC is not set
++CONFIG_MTD=y
++CONFIG_DM_MTD=y
++CONFIG_MTD_RAW_NAND=y
++CONFIG_SYS_NAND_BLOCK_SIZE=0x400000
++CONFIG_SYS_NAND_ONFI_DETECTION=y
++CONFIG_SYS_NAND_PAGE_SIZE=0x4000
++CONFIG_SYS_NAND_OOBSIZE=0x680
++CONFIG_SYS_NAND_MAX_ECCPOS=1664
+ CONFIG_AXP_ALDO3_VOLT=3300
+ CONFIG_AXP_ALDO4_VOLT=3300
+ CONFIG_CONS_INDEX=2
+diff --git a/drivers/fastboot/Kconfig b/drivers/fastboot/Kconfig
+index 1887f78bcec..a44b46dc9ce 100644
+--- a/drivers/fastboot/Kconfig
++++ b/drivers/fastboot/Kconfig
+@@ -148,6 +148,19 @@ config FASTBOOT_FLASH_NAND_TRIMFFS
+ 	  When flashing NAND enable the DROP_FFS flag to drop trailing all-0xff
+ 	  pages.
+ 
++config FASTBOOT_FLASH_NAND_UBI_EC
++	bool "Keep the UBI erase counters when flashing NAND"
++	depends on FASTBOOT_FLASH_NAND && MTD_UBI
++	help
++	  UBI counts how often each eraseblock has been erased, in the EC
++	  header at its start, and erasing the partition loses the counts.
++	  With this option, as ubiformat does, "fastboot erase" of a NAND
++	  partition holding UBI reads the counters first, and "fastboot flash"
++	  of a UBI image then writes each eraseblock's counter, plus one for
++	  the erase, into the image's EC headers. The erased eraseblocks past
++	  the end of the image get an EC header of their own with their
++	  counter, so that UBI doesn't count them as new.
++
+ config FASTBOOT_MMC_BOOT_SUPPORT
+ 	bool "Enable EMMC_BOOT flash/erase"
+ 	depends on FASTBOOT_FLASH_MMC
+diff --git a/drivers/fastboot/fb_nand.c b/drivers/fastboot/fb_nand.c
+index 6df3917e129..b63bc717af0 100644
+--- a/drivers/fastboot/fb_nand.c
++++ b/drivers/fastboot/fb_nand.c
+@@ -13,8 +13,15 @@
+ #include <linux/printk.h>
+ #include <linux/mtd/mtd.h>
+ #include <jffs2/jffs2.h>
++#include <mtd.h>
+ #include <nand.h>
+ 
++#include <malloc.h>
++#include <linux/crc32.h>
++#include <linux/math64.h>
++#include <linux/string.h>
++#include "../mtd/ubi/ubi-media.h"
++
+ struct fb_nand_sparse {
+ 	struct mtd_info		*mtd;
+ 	struct part_info	*part;
+@@ -30,6 +37,38 @@ __weak int board_fastboot_write_partition_setup(char *name)
+ 	return 0;
+ }
+ 
++/*
++ * A partition in SLC mode on an MLC NAND ("slc" in mtdparts) has to be erased
++ * and written through its own MTD device, which maps every SLC page to the
++ * first page of a pair; writing the raw NAND at the partition's offset would
++ * use every page. Switch to that device and describe the partition in its
++ * address space. Without CONFIG_MTD_SLC_ON_MLC_WRITE the device is read-only
++ * and writes fail instead of landing in MLC mode.
++ */
++static int fb_nand_lookup_slc(struct mtd_info **mtd, struct part_info **part)
++{
++	static struct part_info slc_part;
++	struct mtd_info *slc;
++
++	mtd_probe_devices();
++	slc = get_mtd_device_nm((*part)->name);
++	if (IS_ERR_OR_NULL(slc))
++		return 0;
++
++	if (!(slc->flags & MTD_SLC_ON_MLC_EMULATION)) {
++		put_mtd_device(slc);
++		return 0;
++	}
++
++	slc_part = **part;
++	slc_part.offset = 0;
++	slc_part.size = slc->size;
++	*part = &slc_part;
++	*mtd = slc;
++
++	return 0;
++}
++
+ static int fb_nand_lookup(const char *partname,
+ 			  struct mtd_info **mtd,
+ 			  struct part_info **part,
+@@ -62,7 +101,205 @@ static int fb_nand_lookup(const char *partname,
+ 
+ 	*mtd = get_nand_dev_by_index(dev->id->num);
+ 
+-	return 0;
++	return fb_nand_lookup_slc(mtd, part);
++}
++
++/*
++ * UBI keeps an erase counter in the EC header at the start of each
++ * eraseblock, and erasing the partition loses it. As ubiformat does, an
++ * erase of a partition holding UBI saves the counters first, and a UBI image
++ * flashed after it gets them back, plus one for the erase: in the image's EC
++ * headers, and in EC headers of their own for the eraseblocks past its end.
++ */
++#define FB_UBI_NO_EC	(~0ULL)
++
++static struct {
++	struct mtd_info *mtd;		/* partition the counters belong to */
++	u64 offset;
++	u32 count;			/* eraseblocks in it */
++	u64 *ec;			/* FB_UBI_NO_EC: bad, or no EC header */
++	u64 mean;			/* for the eraseblocks without one */
++	struct ubi_ec_hdr hdr;		/* the image's, for those past its end */
++	bool have_hdr;
++	bool tail_done;
++} fb_ubi;
++
++static bool fb_ubi_hdr_valid(const struct ubi_ec_hdr *hdr)
++{
++	return be32_to_cpu(hdr->magic) == UBI_EC_HDR_MAGIC &&
++	       be32_to_cpu(hdr->hdr_crc) ==
++			crc32(UBI_CRC32_INIT, hdr, UBI_EC_HDR_SIZE_CRC) &&
++	       be64_to_cpu(hdr->ec) <= UBI_MAX_ERASECOUNTER;
++}
++
++static void fb_ubi_set_ec(struct ubi_ec_hdr *hdr, u64 ec)
++{
++	hdr->ec = cpu_to_be64(ec);
++	hdr->hdr_crc = cpu_to_be32(crc32(UBI_CRC32_INIT, hdr,
++					 UBI_EC_HDR_SIZE_CRC));
++}
++
++static void fb_ubi_forget(void)
++{
++	free(fb_ubi.ec);
++	memset(&fb_ubi, 0, sizeof(fb_ubi));
++}
++
++static bool fb_ubi_active(struct mtd_info *mtd, struct part_info *part)
++{
++	return CONFIG_IS_ENABLED(FASTBOOT_FLASH_NAND_UBI_EC) && fb_ubi.ec &&
++	       fb_ubi.mtd == mtd && fb_ubi.offset == part->offset;
++}
++
++/* Before @part is erased: save its erase counters, if it holds UBI */
++static void fb_ubi_save(struct mtd_info *mtd, struct part_info *part)
++{
++	struct ubi_ec_hdr hdr;
++	u64 sum = 0, top = 0;
++	u32 i, known = 0;
++	size_t retlen;
++	int ret;
++
++	fb_ubi_forget();
++	fb_ubi.count = mtd_div_by_eb(part->size, mtd);
++	fb_ubi.ec = malloc(fb_ubi.count * sizeof(*fb_ubi.ec));
++	if (!fb_ubi.ec) {
++		printf("UBI: no memory to save the erase counters\n");
++		fb_ubi_forget();
++		return;
++	}
++
++	for (i = 0; i < fb_ubi.count; i++) {
++		loff_t ofs = part->offset + (loff_t)i * mtd->erasesize;
++
++		fb_ubi.ec[i] = FB_UBI_NO_EC;
++		if (mtd_block_isbad(mtd, ofs))
++			continue;
++		ret = mtd_read(mtd, ofs, sizeof(hdr), &retlen, (u_char *)&hdr);
++		if ((ret && ret != -EUCLEAN) || retlen != sizeof(hdr) ||
++		    !fb_ubi_hdr_valid(&hdr))
++			continue;
++		fb_ubi.ec[i] = be64_to_cpu(hdr.ec);
++		sum += fb_ubi.ec[i];
++		top = max(top, fb_ubi.ec[i]);
++		known++;
++	}
++
++	if (!known) {
++		fb_ubi_forget();
++		return;
++	}
++
++	fb_ubi.mtd = mtd;
++	fb_ubi.offset = part->offset;
++	fb_ubi.mean = div_u64(sum, known);
++	printf("UBI: saved %u erase counters (mean %llu, max %llu)\n",
++	       known, fb_ubi.mean, top);
++}
++
++/* The counter of the eraseblock at @ofs, plus one for the erase */
++static u64 fb_ubi_next_ec(struct mtd_info *mtd, loff_t ofs)
++{
++	u64 ec = fb_ubi.ec[mtd_div_by_eb(ofs - fb_ubi.offset, mtd)];
++
++	if (ec == FB_UBI_NO_EC)
++		ec = fb_ubi.mean;
++
++	return min_t(u64, ec + 1, UBI_MAX_ERASECOUNTER);
++}
++
++/*
++ * Before @len bytes of @buf are written at @ofs: give the EC headers that
++ * start an eraseblock the counter of the eraseblock they will land in,
++ * stepping over bad eraseblocks as nand_write_skip_bad() does.
++ */
++static void fb_ubi_patch(struct mtd_info *mtd, struct part_info *part,
++			 u8 *buf, loff_t ofs, size_t len)
++{
++	loff_t end = part->offset + part->size;
++	size_t done = 0;
++
++	while (done < len && ofs < end) {
++		loff_t eb = ofs - mtd_mod_by_eb(ofs, mtd);
++		size_t in_eb = mtd->erasesize - (ofs - eb);
++		struct ubi_ec_hdr *hdr = (struct ubi_ec_hdr *)(buf + done);
++
++		if (mtd_block_isbad(mtd, eb)) {
++			ofs = eb + mtd->erasesize;
++			continue;
++		}
++
++		if (ofs == eb && len - done >= UBI_EC_HDR_SIZE &&
++		    fb_ubi_hdr_valid(hdr)) {
++			if (!fb_ubi.have_hdr) {
++				fb_ubi.hdr = *hdr;
++				fb_ubi.have_hdr = true;
++			}
++			fb_ubi_set_ec(hdr, fb_ubi_next_ec(mtd, eb));
++		}
++
++		in_eb = min_t(size_t, in_eb, len - done);
++		done += in_eb;
++		ofs += in_eb;
++	}
++}
++
++/*
++ * After a UBI image of @size bytes was flashed: write an EC header like the
++ * image's, with the saved counter, into each erased eraseblock past its end.
++ */
++static void fb_ubi_write_tail(struct mtd_info *mtd, struct part_info *part,
++			      u64 size)
++{
++	loff_t ofs = part->offset, end = part->offset + part->size;
++	u32 written = 0, failed = 0;
++	size_t retlen;
++	u8 *page;
++
++	if (!fb_ubi.have_hdr || fb_ubi.tail_done)
++		return;
++	fb_ubi.tail_done = true;
++
++	/* the eraseblocks the image went to, bad ones stepped over */
++	while (size && ofs < end) {
++		if (!mtd_block_isbad(mtd, ofs))
++			size -= min_t(u64, size, mtd->erasesize);
++		ofs += mtd->erasesize;
++	}
++
++	page = malloc(mtd->writesize);
++	if (!page) {
++		printf("UBI: no memory to write the erase counters\n");
++		return;
++	}
++
++	for (; ofs < end; ofs += mtd->erasesize) {
++		struct ubi_ec_hdr *hdr = (struct ubi_ec_hdr *)page;
++		int ret;
++
++		if (mtd_block_isbad(mtd, ofs))
++			continue;
++
++		/* leave alone what isn't erased */
++		ret = mtd_read(mtd, ofs, mtd->writesize, &retlen, page);
++		if ((ret && ret != -EUCLEAN) ||
++		    memchr_inv(page, 0xff, mtd->writesize))
++			continue;
++
++		*hdr = fb_ubi.hdr;
++		fb_ubi_set_ec(hdr, fb_ubi_next_ec(mtd, ofs));
++		ret = mtd_write(mtd, ofs, mtd->writesize, &retlen, page);
++		if (ret || retlen != mtd->writesize)
++			failed++;
++		else
++			written++;
++	}
++	free(page);
++
++	printf("UBI: wrote %u erase counters past the image", written);
++	if (failed)
++		printf(", %u failed", failed);
++	printf("\n");
+ }
+ 
+ static int _fb_nand_erase(struct mtd_info *mtd, struct part_info *part)
+@@ -75,6 +312,9 @@ static int _fb_nand_erase(struct mtd_info *mtd, struct part_info *part)
+ 	opts.length = part->size;
+ 	opts.quiet = 1;
+ 
++	if (CONFIG_IS_ENABLED(FASTBOOT_FLASH_NAND_UBI_EC))
++		fb_ubi_save(mtd, part);
++
+ 	printf("Erasing blocks 0x%llx to 0x%llx\n",
+ 	       part->offset, part->offset + part->size);
+ 
+@@ -98,6 +338,9 @@ static int _fb_nand_write(struct mtd_info *mtd, struct part_info *part,
+ 	flags |= WITH_DROP_FFS;
+ #endif
+ 
++	if (fb_ubi_active(mtd, part))
++		fb_ubi_patch(mtd, part, buffer, offset, length);
++
+ 	return nand_write_skip_bad(mtd, offset, &length, written,
+ 				   part->size - (offset - part->offset),
+ 				   buffer, flags);
+@@ -130,20 +373,33 @@ static lbaint_t fb_nand_sparse_write(struct sparse_storage *info,
+ static lbaint_t fb_nand_sparse_reserve(struct sparse_storage *info,
+ 		lbaint_t blk, lbaint_t blkcnt)
+ {
+-	int bad_blocks = 0;
+-
+-/*
+- * TODO - implement a function to determine the total number
+- * of blocks which must be used in order to reserve the specified
+- * number ("blkcnt") of "good-blocks", starting at "blk"...
+- * ( possibly something like the "check_skip_len()" function )
+- */
++	struct fb_nand_sparse *sparse = info->priv;
++	struct mtd_info *mtd = sparse->mtd;
++	loff_t end = sparse->part->offset + sparse->part->size;
++	loff_t ofs = (loff_t)blk * info->blksz;
++	u64 left = (u64)blkcnt * info->blksz;
++	u64 used = 0;
+ 
+ 	/*
+-	 * the return value must be 'blkcnt' ("good-blocks") plus the
+-	 * number of "bad-blocks" encountered within this space...
++	 * Skip "blkcnt" good blocks' worth of space, stepping over bad
++	 * eraseblocks the way nand_write_skip_bad() does for the data, so
++	 * that the next chunk lands where it would have without the gap.
++	 * Returns the space used in blocks, bad eraseblocks included.
+ 	 */
+-	return blkcnt + bad_blocks;
++	while (left && ofs < end) {
++		loff_t eb = ofs & ~(loff_t)(mtd->erasesize - 1);
++		u64 in_eb = mtd->erasesize - (ofs - eb);
++
++		if (!mtd_block_isbad(mtd, eb)) {
++			if (in_eb > left)
++				in_eb = left;
++			left -= in_eb;
++		}
++		used += in_eb;
++		ofs += in_eb;
++	}
++
++	return used / info->blksz;
+ }
+ 
+ /**
+@@ -212,8 +468,15 @@ void fastboot_nand_flash_write(const char *cmd, void *download_buffer,
+ 		sparse.priv = &sparse_priv;
+ 		ret = write_sparse_image(&sparse, cmd, download_buffer,
+ 					 response);
+-		if (!ret)
++		if (!ret) {
++			sparse_header_t *s = download_buffer;
++
++			if (fb_ubi_active(mtd, part))
++				fb_ubi_write_tail(mtd, part,
++						  (u64)le32_to_cpu(s->total_blks) *
++						  le32_to_cpu(s->blk_sz));
+ 			fastboot_okay(NULL, response);
++		}
+ 	} else {
+ 		printf("Flashing raw image at offset 0x%llx\n",
+ 		       part->offset);
+@@ -223,6 +486,8 @@ void fastboot_nand_flash_write(const char *cmd, void *download_buffer,
+ 
+ 		printf("........ wrote %u bytes to '%s'\n",
+ 		       download_bytes, part->name);
++		if (!ret && fb_ubi_active(mtd, part))
++			fb_ubi_write_tail(mtd, part, download_bytes);
+ 	}
+ 
+ 	if (ret) {
+diff --git a/drivers/mtd/Kconfig b/drivers/mtd/Kconfig
+index f6bd9f6f2e9..7bf0a3768dc 100644
+--- a/drivers/mtd/Kconfig
++++ b/drivers/mtd/Kconfig
+@@ -32,6 +32,19 @@ config MTD_CONCAT
+ 	  into a single logical device. The larger logical device can then
+ 	  be partitioned.
+ 
++config MTD_SLC_ON_MLC_WRITE
++	bool "Allow writes to MLC NAND partitions in SLC mode"
++	depends on MTD_PARTITIONS
++	help
++	  A partition marked "slc" in mtdparts or "slc-mode" in the device
++	  tree uses only the first page of each pair of an MLC NAND, as in
++	  Linux. U-Boot always reads such partitions. With this option it
++	  also erases and writes them, for example to flash a UBI image with
++	  'fastboot flash'.
++
++	  Leave it off in a U-Boot that boots from such a partition: UBI
++	  would attach it read-write and could write to it on every boot.
++
+ config MTD_BLOCK
+ 	bool "Enable block device access to MTD devices"
+ 	select BLK
+diff --git a/drivers/mtd/mtdcore.c b/drivers/mtd/mtdcore.c
+index 3bfa5aebbc6..97c84b89ad5 100644
+--- a/drivers/mtd/mtdcore.c
++++ b/drivers/mtd/mtdcore.c
+@@ -904,6 +904,113 @@ void __put_mtd_device(struct mtd_info *mtd)
+ }
+ EXPORT_SYMBOL_GPL(__put_mtd_device);
+ 
++/**
++ * mtd_wunit_to_pairing_info - get pairing information of a wunit
++ * @mtd: pointer to new MTD device info structure
++ * @wunit: write unit we are interested in
++ * @info: returned pairing information
++ *
++ * Retrieve pairing information associated to the wunit.
++ * This is mainly useful when dealing with MLC/TLC NANDs where pages can be
++ * paired together, and where programming a page may influence the page it is
++ * paired with.
++ * The notion of page is replaced by the term wunit (write-unit) to stay
++ * consistent with the ->writesize field.
++ *
++ * The @wunit argument can be extracted from an absolute offset using
++ * mtd_offset_to_wunit(). @info is filled with the pairing information attached
++ * to @wunit.
++ *
++ * From the pairing info the MTD user can find all the wunits paired with
++ * @wunit using the following loop:
++ *
++ * for (i = 0; i < mtd_pairing_groups(mtd); i++) {
++ *	info.pair = i;
++ *	mtd_pairing_info_to_wunit(mtd, &info);
++ *	...
++ * }
++ */
++int mtd_wunit_to_pairing_info(struct mtd_info *mtd, int wunit,
++			      struct mtd_pairing_info *info)
++{
++	struct mtd_info *master = mtd_get_master(mtd);
++
++	if (wunit < 0 || wunit >= mtd_wunit_per_eb(master))
++		return -EINVAL;
++
++	if (master->pairing && master->pairing->get_info)
++		return master->pairing->get_info(master, wunit, info);
++
++	info->group = 0;
++	info->pair = wunit;
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(mtd_wunit_to_pairing_info);
++
++/**
++ * mtd_pairing_info_to_wunit - get wunit from pairing information
++ * @mtd: pointer to new MTD device info structure
++ * @info: pairing information struct
++ *
++ * Returns a positive number representing the wunit associated to the info
++ * struct, or a negative error code.
++ *
++ * This is the reverse of mtd_wunit_to_pairing_info(), and can help one to
++ * iterate over all wunits of a given pair (see mtd_wunit_to_pairing_info()
++ * doc).
++ *
++ * It can also be used to only access the first page of each pair (i.e.
++ * page attached to group 0), which allows one to use an MLC NAND in
++ * software-emulated SLC mode:
++ *
++ * info.group = 0;
++ * npairs = mtd_wunit_per_eb(mtd) / mtd_pairing_groups(mtd);
++ * for (info.pair = 0; info.pair < npairs; info.pair++) {
++ *	wunit = mtd_pairing_info_to_wunit(mtd, &info);
++ *	mtd_read(mtd, mtd_wunit_to_offset(mtd, blkoffs, wunit),
++ *		 mtd->writesize, &retlen, buf + (i * mtd->writesize));
++ * }
++ */
++int mtd_pairing_info_to_wunit(struct mtd_info *mtd,
++			      const struct mtd_pairing_info *info)
++{
++	struct mtd_info *master = mtd_get_master(mtd);
++	int ngroups = mtd_pairing_groups(master);
++	int npairs = mtd_wunit_per_eb(master) / ngroups;
++
++	if (!info || info->pair < 0 || info->pair >= npairs ||
++	    info->group < 0 || info->group >= ngroups)
++		return -EINVAL;
++
++	if (master->pairing && master->pairing->get_wunit)
++		return master->pairing->get_wunit(master, info);
++
++	return info->pair;
++}
++EXPORT_SYMBOL_GPL(mtd_pairing_info_to_wunit);
++
++/**
++ * mtd_pairing_groups - get the number of pairing groups
++ * @mtd: pointer to new MTD device info structure
++ *
++ * Returns the number of pairing groups.
++ *
++ * This number is usually equal to the number of bits exposed by a single
++ * cell, and can be used in conjunction with mtd_pairing_info_to_wunit()
++ * to iterate over all pages of a given pair.
++ */
++int mtd_pairing_groups(struct mtd_info *mtd)
++{
++	struct mtd_info *master = mtd_get_master(mtd);
++
++	if (!master->pairing || !master->pairing->ngroups)
++		return 1;
++
++	return master->pairing->ngroups;
++}
++EXPORT_SYMBOL_GPL(mtd_pairing_groups);
++
+ int mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
+ {
+ 	if (instr->addr > mtd->size || instr->len > mtd->size - instr->addr)
+diff --git a/drivers/mtd/mtdpart.c b/drivers/mtd/mtdpart.c
+index f3b7f1ee13c..edbb8397ad8 100644
+--- a/drivers/mtd/mtdpart.c
++++ b/drivers/mtd/mtdpart.c
+@@ -149,6 +149,12 @@ static int mtd_parse_partition(const char **_mtdparts,
+ 		mtdparts += 2;
+ 	}
+ 
++	/* Check if the partition uses SLC emulation on MLC NAND */
++	if (strncmp(mtdparts, "slc", 3) == 0) {
++		partition->add_flags |= MTD_SLC_ON_MLC_EMULATION;
++		mtdparts += 3;
++	}
++
+ 	/* Check for a potential next partition definition */
+ 	if (*mtdparts == ',') {
+ 		if (partition->size == MTD_SIZE_REMAINING) {
+@@ -511,6 +517,210 @@ static int part_block_markbad(struct mtd_info *mtd, loff_t ofs)
+ 	return res;
+ }
+ 
++/*
++ * SLC emulation on MLC NAND (MTD_SLC_ON_MLC_EMULATION), as in Linux: only the
++ * first page of each pair (group 0) is used, so every eraseblock of the parent
++ * shows up as an eraseblock of erasesize / ngroups in the partition, and SLC
++ * page n of an eraseblock is the parent page returned by
++ * mtd_pairing_info_to_wunit() for { .group = 0, .pair = n }.
++ *
++ * Reads are always supported. Writes and erases need
++ * CONFIG_MTD_SLC_ON_MLC_WRITE; without it SLC partitions are read-only.
++ */
++static loff_t part_slc_to_parent(struct mtd_info *mtd, loff_t ofs)
++{
++	return mtd->offset +
++	       (loff_t)mtd_div_by_eb(ofs, mtd) * mtd->parent->erasesize;
++}
++
++static int part_slc_io(struct mtd_info *mtd, loff_t from, bool read,
++		       struct mtd_oob_ops *ops)
++{
++	struct mtd_info *parent = mtd->parent;
++	int npairs = mtd_wunit_per_eb(parent) / mtd_pairing_groups(parent);
++	struct mtd_ecc_stats stats = parent->ecc_stats;
++	struct mtd_oob_ops adjops = *ops;
++	struct mtd_pairing_info info;
++	unsigned int oobavail;
++	int max_bitflips = 0;
++	int wunit, ret = 0;
++	u32 ebofs, pageofs;
++	loff_t base, pos;
++
++	if (from >= mtd->size)
++		return -EINVAL;
++	if (ops->datbuf && from + ops->len > mtd->size)
++		return -EINVAL;
++
++	ebofs = mtd_mod_by_eb(from, mtd);
++	base = part_slc_to_parent(mtd, from);
++	info.group = 0;
++	info.pair = mtd_div_by_ws(ebofs, mtd);
++	pageofs = mtd_mod_by_ws(ebofs, mtd);
++	oobavail = mtd_oobavail(mtd, ops);
++
++	ops->retlen = 0;
++	ops->oobretlen = 0;
++
++	while (ops->retlen < ops->len || ops->oobretlen < ops->ooblen) {
++		if (info.pair >= npairs) {
++			info.pair = 0;
++			base += parent->erasesize;
++		}
++
++		wunit = mtd_pairing_info_to_wunit(parent, &info);
++		if (wunit < 0) {
++			ret = wunit;
++			break;
++		}
++		pos = mtd_wunit_to_offset(parent, base, wunit);
++
++		adjops.len = ops->len - ops->retlen;
++		if (adjops.len > mtd->writesize - pageofs)
++			adjops.len = mtd->writesize - pageofs;
++
++		adjops.ooblen = ops->ooblen - ops->oobretlen;
++		if (adjops.ooblen > oobavail - adjops.ooboffs)
++			adjops.ooblen = oobavail - adjops.ooboffs;
++
++		if (read)
++			ret = parent->_read_oob(parent, pos + pageofs, &adjops);
++		else
++			ret = parent->_write_oob(parent, pos + pageofs, &adjops);
++		if (ret < 0)
++			break;
++
++		max_bitflips = max(max_bitflips, ret);
++		ops->retlen += adjops.retlen;
++		ops->oobretlen += adjops.oobretlen;
++		if (adjops.datbuf)
++			adjops.datbuf += adjops.retlen;
++		if (adjops.oobbuf)
++			adjops.oobbuf += adjops.oobretlen;
++		adjops.ooboffs = 0;
++		pageofs = 0;
++		info.pair++;
++	}
++
++	if (!read)
++		return ret < 0 ? ret : 0;
++
++	if (unlikely(mtd_is_eccerr(ret)))
++		mtd->ecc_stats.failed += parent->ecc_stats.failed - stats.failed;
++	else
++		mtd->ecc_stats.corrected +=
++			parent->ecc_stats.corrected - stats.corrected;
++
++	return ret < 0 ? ret : max_bitflips;
++}
++
++static int part_slc_read_oob(struct mtd_info *mtd, loff_t from,
++			     struct mtd_oob_ops *ops)
++{
++	return part_slc_io(mtd, from, true, ops);
++}
++
++static int part_slc_read(struct mtd_info *mtd, loff_t from, size_t len,
++			 size_t *retlen, u_char *buf)
++{
++	struct mtd_oob_ops ops = {
++		.mode = MTD_OPS_PLACE_OOB,
++		.len = len,
++		.datbuf = buf,
++	};
++	int ret;
++
++	ret = part_slc_read_oob(mtd, from, &ops);
++	*retlen = ops.retlen;
++
++	return ret;
++}
++
++static int part_slc_block_isbad(struct mtd_info *mtd, loff_t ofs)
++{
++	return mtd->parent->_block_isbad(mtd->parent,
++					 part_slc_to_parent(mtd, ofs));
++}
++
++static int part_slc_write_oob(struct mtd_info *mtd, loff_t to,
++			      struct mtd_oob_ops *ops)
++{
++	return part_slc_io(mtd, to, false, ops);
++}
++
++static int part_slc_write(struct mtd_info *mtd, loff_t to, size_t len,
++			  size_t *retlen, const u_char *buf)
++{
++	struct mtd_oob_ops ops = {
++		.mode = MTD_OPS_PLACE_OOB,
++		.len = len,
++		.datbuf = (u_char *)buf,
++	};
++	int ret;
++
++	ret = part_slc_write_oob(mtd, to, &ops);
++	*retlen = ops.retlen;
++
++	return ret;
++}
++
++/* An SLC eraseblock is a whole eraseblock of the parent */
++static int part_slc_erase(struct mtd_info *mtd, struct erase_info *instr)
++{
++	struct mtd_info *parent = mtd->parent;
++	struct erase_info adj = *instr;
++	u64 first, last;
++	int ret;
++
++	if (!CONFIG_IS_ENABLED(MTD_SLC_ON_MLC_WRITE))
++		return -EROFS;
++
++	first = mtd_div_by_eb(instr->addr, mtd);
++	last = mtd_div_by_eb(instr->addr + instr->len + mtd->erasesize - 1,
++			     mtd);
++	adj.addr = part_slc_to_parent(mtd, instr->addr);
++	adj.len = (last - first) * parent->erasesize;
++
++	ret = parent->_erase(parent, &adj);
++	instr->state = adj.state;
++	if (adj.fail_addr != MTD_FAIL_ADDR_UNKNOWN)
++		instr->fail_addr = (u64)mtd_div_by_eb(adj.fail_addr - mtd->offset,
++						      parent) * mtd->erasesize;
++
++	return ret;
++}
++
++static int part_slc_block_isreserved(struct mtd_info *mtd, loff_t ofs)
++{
++	return mtd->parent->_block_isreserved(mtd->parent,
++					      part_slc_to_parent(mtd, ofs));
++}
++
++static int part_slc_block_markbad(struct mtd_info *mtd, loff_t ofs)
++{
++	int ret;
++
++	ret = mtd->parent->_block_markbad(mtd->parent,
++					  part_slc_to_parent(mtd, ofs));
++	if (!ret)
++		mtd->ecc_stats.badblocks++;
++
++	return ret;
++}
++
++/* Size of a partition in the address space of its parent */
++static u64 part_parent_size(struct mtd_info *part)
++{
++	u64 size = part->size;
++
++	if (part->flags & MTD_SLC_ON_MLC_EMULATION) {
++		do_div(size, part->erasesize);
++		size *= part->parent->erasesize;
++	}
++
++	return size;
++}
++
+ static inline void free_partition(struct mtd_info *p)
+ {
+ 	kfree(p->name);
+@@ -579,7 +789,7 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
+ 
+ 	/* set up the MTD object for this partition */
+ 	slave->type = master->type;
+-	slave->flags = master->flags & ~part->mask_flags;
++	slave->flags = (master->flags & ~part->mask_flags) | part->add_flags;
+ 	slave->size = part->size;
+ 	slave->writesize = master->writesize;
+ 	slave->writebufsize = master->writebufsize;
+@@ -761,6 +971,51 @@ static struct mtd_info *allocate_partition(struct mtd_info *master,
+ 		}
+ 	}
+ 
++	if (slave->flags & MTD_SLC_ON_MLC_EMULATION) {
++		int ngroups = mtd_pairing_groups(master);
++
++		if (master->type != MTD_MLCNANDFLASH || !master->pairing ||
++		    ngroups < 2 || mtd_is_partition(master) ||
++		    mtd_mod_by_eb(slave->offset, master) ||
++		    mtd_mod_by_eb(slave->size, master)) {
++			pr_err("mtd: partition \"%s\": SLC emulation needs eraseblock-aligned partitions of an MLC NAND with a known pairing scheme -- force read-only\n",
++			       part->name);
++			slave->flags &= ~(MTD_SLC_ON_MLC_EMULATION | MTD_WRITEABLE);
++			goto out_register;
++		}
++
++		slave->erasesize = master->erasesize / ngroups;
++		slave->size = (u64)mtd_div_by_eb(slave->size, master) *
++			      slave->erasesize;
++
++		slave->_read = part_slc_read;
++		slave->_read_oob = part_slc_read_oob;
++		slave->_panic_write = NULL;
++		slave->_erase = part_slc_erase;
++		slave->_block_isbad = master->_block_isbad ?
++				      part_slc_block_isbad : NULL;
++		if (CONFIG_IS_ENABLED(MTD_SLC_ON_MLC_WRITE)) {
++			slave->_write = master->_write_oob ?
++					part_slc_write : NULL;
++			slave->_write_oob = master->_write_oob ?
++					    part_slc_write_oob : NULL;
++			slave->_block_isreserved = master->_block_isreserved ?
++						   part_slc_block_isreserved : NULL;
++			slave->_block_markbad = master->_block_markbad ?
++						part_slc_block_markbad : NULL;
++		} else {
++			/* Only reads are emulated */
++			slave->flags &= ~MTD_WRITEABLE;
++			slave->_write = NULL;
++			slave->_write_oob = NULL;
++			slave->_block_isreserved = NULL;
++			slave->_block_markbad = NULL;
++		}
++		slave->_lock = NULL;
++		slave->_unlock = NULL;
++		slave->_is_locked = NULL;
++	}
++
+ out_register:
+ 	return slave;
+ }
+@@ -875,7 +1130,7 @@ int add_mtd_partitions(struct mtd_info *master,
+ 
+ 		add_mtd_device(slave);
+ 
+-		cur_offset = slave->offset + slave->size;
++		cur_offset = slave->offset + part_parent_size(slave);
+ 	}
+ 
+ 	return 0;
+@@ -931,6 +1186,8 @@ int add_mtd_partitions_of(struct mtd_info *master)
+ 			part.mask_flags |= MTD_WRITEABLE;
+ 		if (ofnode_read_bool(child, "lock"))
+ 			part.mask_flags |= MTD_POWERUP_LOCK;
++		if (ofnode_read_bool(child, "slc-mode"))
++			part.add_flags |= MTD_SLC_ON_MLC_EMULATION;
+ 
+ 		part.offset = offset;
+ 		part.size = size;
+diff --git a/drivers/mtd/nand/raw/nand_base.c b/drivers/mtd/nand/raw/nand_base.c
+index 48e3685d995..3e0d474b9ea 100644
+--- a/drivers/mtd/nand/raw/nand_base.c
++++ b/drivers/mtd/nand/raw/nand_base.c
+@@ -47,6 +47,69 @@
+ #include <asm/io.h>
+ #include <linux/errno.h>
+ 
++/*
++ * "dist3" pairing scheme, e.g. Hynix H27UCG8T2ETR-BC (datasheet table 3-2)
++ * on 256-page blocks:
++ *
++ *	pair	group 0	group 1
++ *	0	0	2
++ *	1	1	4
++ *	n	2n - 1	2n + 2
++ *	126	251	254
++ *	127	253	255	(last pair: distance 2 instead of 3)
++ *
++ * Lower (group 0) pages are page 0 and all odd pages but the last one.
++ */
++static int nand_pairing_dist3_get_info(struct mtd_info *mtd, int page,
++				       struct mtd_pairing_info *info)
++{
++	int lastpage = (mtd->erasesize / mtd->writesize) - 1;
++	int dist = 3;
++
++	if (page == lastpage)
++		dist = 2;
++
++	if (!page || ((page & 1) && page != lastpage)) {
++		info->group = 0;
++		info->pair = (page + 1) / 2;
++	} else {
++		info->group = 1;
++		info->pair = (page + 1 - dist) / 2;
++	}
++
++	return 0;
++}
++
++static int nand_pairing_dist3_get_wunit(struct mtd_info *mtd,
++					const struct mtd_pairing_info *info)
++{
++	int lastpair = ((mtd->erasesize / mtd->writesize) - 1) / 2;
++	int page = info->pair * 2;
++	int dist = 3;
++
++	if (!info->group && !info->pair)
++		return 0;
++
++	if (info->pair == lastpair && info->group)
++		dist = 2;
++
++	if (!info->group)
++		page--;
++	else
++		page += dist - 1;
++
++	if (page >= mtd->erasesize / mtd->writesize)
++		return -EINVAL;
++
++	return page;
++}
++
++const struct mtd_pairing_scheme dist3_pairing_scheme = {
++	.ngroups = 2,
++	.get_info = nand_pairing_dist3_get_info,
++	.get_wunit = nand_pairing_dist3_get_wunit,
++};
++
+ /* Define default oob placement schemes for large and small page devices */
+ #ifndef CONFIG_SYS_NAND_DRIVER_ECC_LAYOUT
+ static struct nand_ecclayout nand_oob_8 = {
+diff --git a/drivers/mtd/nand/raw/nand_hynix.c b/drivers/mtd/nand/raw/nand_hynix.c
+index 547ce7c9203..7eaaa0f252e 100644
+--- a/drivers/mtd/nand/raw/nand_hynix.c
++++ b/drivers/mtd/nand/raw/nand_hynix.c
+@@ -69,6 +69,27 @@ static void hynix_nand_decode_id(struct nand_chip *chip)
+ 	}
+ }
+ 
++/*
++ * H27UCG8T2ETR-BC. Linux matches it by the "H27UCG8T2ETR-BC" model name, but
++ * the full-id table names this ID "H27QCG8T2E5R-BCF", so match the ID itself.
++ */
++static const u8 h27ucg8t2etrbc_id[] = { 0xad, 0xde, 0x14, 0xa7, 0x42, 0x4a };
++
++static void h27ucg8t2etrbc_init(struct nand_chip *chip)
++{
++	struct mtd_info *mtd = nand_to_mtd(chip);
++
++	chip->options |= NAND_NEED_SCRAMBLING;
++	mtd_set_pairing_scheme(mtd, &dist3_pairing_scheme);
++
++	/*
++	 * The ID table gives mode 1 for this ID. Mode 4 is the fastest ONFI
++	 * mode within the chip's datasheet (rev 1.0, table 2-7): mode 5 has a
++	 * 15 ns CE# setup time (tCS), the chip needs 20 ns.
++	 */
++	chip->onfi_timing_mode_default = 4;
++}
++
+ static int hynix_nand_init(struct nand_chip *chip)
+ {
+ 	if (!nand_is_slc(chip))
+@@ -76,6 +97,11 @@ static int hynix_nand_init(struct nand_chip *chip)
+ 	else
+ 		chip->bbt_options |= NAND_BBT_SCAN2NDPAGE;
+ 
++	if (chip->id.len >= sizeof(h27ucg8t2etrbc_id) &&
++	    !memcmp(chip->id.data, h27ucg8t2etrbc_id,
++		    sizeof(h27ucg8t2etrbc_id)))
++		h27ucg8t2etrbc_init(chip);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/mtd/nand/raw/nand_toshiba.c b/drivers/mtd/nand/raw/nand_toshiba.c
+index 99dc44df671..7efc14eec51 100644
+--- a/drivers/mtd/nand/raw/nand_toshiba.c
++++ b/drivers/mtd/nand/raw/nand_toshiba.c
+@@ -65,11 +65,24 @@ static void toshiba_nand_decode_id(struct nand_chip *chip)
+ 	}
+ }
+ 
++static void tc58teg5dclta00_init(struct nand_chip *chip)
++{
++	struct mtd_info *mtd = nand_to_mtd(chip);
++
++	chip->options |= NAND_NEED_SCRAMBLING;
++	mtd_set_pairing_scheme(mtd, &dist3_pairing_scheme);
++}
++
+ static int toshiba_nand_init(struct nand_chip *chip)
+ {
+ 	if (nand_is_slc(chip))
+ 		chip->bbt_options |= NAND_BBT_SCAN2NDPAGE;
+ 
++	/* TC58TEG5DCLTA00 is only identified through its ONFI parameter page */
++	if (chip->onfi_version &&
++	    !strcmp("TC58TEG5DCLTA00", chip->onfi_params.model))
++		tc58teg5dclta00_init(chip);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.c b/drivers/mtd/nand/raw/sunxi_nand.c
+index 49748fddf80..53fd3708a1c 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.c
++++ b/drivers/mtd/nand/raw/sunxi_nand.c
+@@ -170,19 +170,36 @@ static inline struct sunxi_nfc *to_sunxi_nfc(struct nand_hw_control *ctrl)
+ 	return container_of(ctrl, struct sunxi_nfc, controller);
+ }
+ 
++/*
++ * Dividers that give a NAND clock of at most @hz from PLL6. Returns the rate
++ * they actually give.
++ */
++static unsigned long sunxi_nfc_clk_dividers(unsigned long hz, int *div_m,
++					    int *div_n)
++{
++	int m, n;
++
++	m = (clock_get_pll6() + hz - 1) / hz;
++	for (n = 0; n < 3 && m > 16; n++) {
++		if (m % 2)
++			m++;
++		m >>= 1;
++	}
++	if (m > 16)
++		m = 16;
++
++	*div_m = m;
++	*div_n = n;
++
++	return clock_get_pll6() / (m << n);
++}
++
+ static void sunxi_nfc_set_clk_rate(unsigned long hz)
+ {
+ 	void * const ccm = (void *)SUNXI_CCM_BASE;
+ 	int div_m, div_n;
+ 
+-	div_m = (clock_get_pll6() + hz - 1) / hz;
+-	for (div_n = 0; div_n < 3 && div_m > 16; div_n++) {
+-		if (div_m % 2)
+-			div_m++;
+-		div_m >>= 1;
+-	}
+-	if (div_m > 16)
+-		div_m = 16;
++	sunxi_nfc_clk_dividers(hz, &div_m, &div_n);
+ 
+ 	/* config mod clock */
+ 	writel(CCM_NAND_CTRL_ENABLE | CCM_NAND_CTRL_PLL6 |
+@@ -842,9 +859,15 @@ static int sunxi_nfc_hw_ecc_read_chunk(struct mtd_info *mtd,
+ 
+ 	*cur_off = oob_off + ecc->bytes + user_data_sz;
+ 
++	/*
++	 * Read the ECC status before starting any other command: the OOB
++	 * transfer below resets NFC_REG_ECC_ST.
++	 */
++	status = readl(nfc->regs + NFC_REG_ECC_ST);
+ 	pattern_found = readl(nfc->regs + nfc->caps->reg_pat_found);
+ 	pattern_found = field_get(NFC_ECC_PAT_FOUND_MSK(nfc), pattern_found);
+-	if (pattern_found & NFC_ECC_PAT_FOUND(nfc_step)) {
++	if (!(status & NFC_ECC_ERR(nfc_step)) &&
++	    (pattern_found & NFC_ECC_PAT_FOUND(nfc_step))) {
+ 		u8 pattern = 0xff;
+ 
+ 		if (unlikely(!(readl(nfc->regs + NFC_REG_PAT_ID(nfc)) & 0x1)))
+@@ -863,7 +886,6 @@ static int sunxi_nfc_hw_ecc_read_chunk(struct mtd_info *mtd,
+ 	nand->cmdfunc(mtd, NAND_CMD_RNDOUT, oob_off, -1);
+ 	sunxi_nfc_randomizer_read_buf(mtd, oob, ecc->bytes + user_data_sz, true, page);
+ 
+-	status = readl(nfc->regs + NFC_REG_ECC_ST);
+ 	if (status & NFC_ECC_ERR(nfc_step)) {
+ 		/*
+ 		 * Re-read the data with the randomizer disabled to identify
+@@ -1276,6 +1298,7 @@ static int sunxi_nand_chip_set_timings(struct sunxi_nfc *nfc,
+ {
+ 	u32 min_clk_period = 0;
+ 	s32 tWB, tADL, tWHR, tRHW, tCAD;
++	int div_m, div_n;
+ 
+ 	/* T1 <=> tCLS */
+ 	if (timings->tCLS_min > min_clk_period)
+@@ -1373,13 +1396,6 @@ static int sunxi_nand_chip_set_timings(struct sunxi_nfc *nfc,
+ 	/* TODO: A83 has some more bits for CDQSS, CS, CLHZ, CCS, WC */
+ 	chip->timing_cfg = NFC_TIMING_CFG(tWB, tADL, tWHR, tRHW, tCAD);
+ 
+-	/*
+-	 * ONFI specification 3.1, paragraph 4.15.2 dictates that EDO data
+-	 * output cycle timings shall be used if the host drives tRC less than
+-	 * 30 ns.
+-	 */
+-	chip->timing_ctl = (timings->tRC_min < 30000) ? NFC_TIMING_CTL_EDO : 0;
+-
+ 	/* Convert min_clk_period from picoseconds to nanoseconds */
+ 	min_clk_period = DIV_ROUND_UP(min_clk_period, 1000);
+ 
+@@ -1391,6 +1407,21 @@ static int sunxi_nand_chip_set_timings(struct sunxi_nfc *nfc,
+ 	 */
+ 	chip->clk_rate = 1000000000L / min_clk_period;
+ 
++	/*
++	 * ONFI specification 3.1, paragraph 4.15.2 dictates that EDO data
++	 * output cycle timings shall be used if the host drives tRC less than
++	 * 30 ns. Decide on the clock the controller actually gets, as Linux
++	 * does: the setup times often make it slower than tRC_min alone would,
++	 * and EDO with a long RE# high time samples the data after the chip
++	 * may have stopped driving it (tRHOH). Also use EDO if tREA is longer
++	 * than a clock period.
++	 */
++	min_clk_period = 1000000000L / sunxi_nfc_clk_dividers(chip->clk_rate,
++							       &div_m, &div_n);
++	chip->timing_ctl = 0;
++	if (min_clk_period * 2 < 30 || min_clk_period * 1000 < timings->tREA_max)
++		chip->timing_ctl = NFC_TIMING_CTL_EDO;
++
+ 	return 0;
+ }
+ 
+@@ -1531,6 +1562,22 @@ static int sunxi_nand_hw_common_ecc_ctrl_init(struct mtd_info *mtd,
+ 		goto err;
+ 	}
+ 
++	/*
++	 * The layout lists every ECC byte in eccpos[] and one free region
++	 * per ECC step plus a trailing one in oobfree[], both fixed-size
++	 * arrays (CONFIG_SYS_NAND_MAX_ECCPOS, CONFIG_SYS_NAND_MAX_OOBFREE).
++	 */
++	if (ecc->bytes * nsectors > ARRAY_SIZE(layout->eccpos) ||
++	    nsectors + 1 > ARRAY_SIZE(layout->oobfree)) {
++		dev_err(mtd->dev,
++			"ECC layout needs %d ECC bytes and %d free regions, increase CONFIG_SYS_NAND_MAX_ECCPOS (%zu) or CONFIG_SYS_NAND_MAX_OOBFREE (%zu)\n",
++			ecc->bytes * nsectors, nsectors + 1,
++			ARRAY_SIZE(layout->eccpos),
++			ARRAY_SIZE(layout->oobfree));
++		ret = -EINVAL;
++		goto err;
++	}
++
+ 	layout->eccbytes = (ecc->bytes * nsectors);
+ 
+ 	ecc->layout = layout;
+@@ -1627,6 +1674,8 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
+ 	if (ret)
+ 		return ret;
+ 
++	nsectors = mtd->writesize / ecc->size;
++
+ 	for (i = 0; i < nsectors; i++)
+ 		if (sunxi_nfc_user_data_sz(sunxi_nand, i) !=
+ 		    sunxi_nfc_user_data_sz(sunxi_nand, 0)) {
+@@ -1638,7 +1687,6 @@ static int sunxi_nand_hw_syndrome_ecc_ctrl_init(struct mtd_info *mtd,
+ 	ecc->write_page = sunxi_nfc_hw_syndrome_ecc_write_page;
+ 
+ 	layout = ecc->layout;
+-	nsectors = mtd->writesize / ecc->size;
+ 
+ 	for (i = 0; i < (ecc->bytes * nsectors); i++)
+ 		layout->eccpos[i] = i;
+@@ -1665,6 +1713,72 @@ static void sunxi_nand_ecc_cleanup(struct nand_ecc_ctrl *ecc)
+ }
+ #endif /* __UBOOT__ */
+ 
++/*
++ * "nand-ecc-maximize": use 1 KiB ECC steps and the strongest ECC whose bytes
++ * fit in the OOB area next to the user data (same computation as the Linux
++ * driver).
++ */
++static int sunxi_nand_ecc_maximize(struct mtd_info *mtd,
++				   struct nand_ecc_ctrl *ecc)
++{
++	struct nand_chip *nand = mtd_to_nand(mtd);
++	struct sunxi_nand_chip *sunxi_nand = to_sunxi_nand(nand);
++	struct sunxi_nfc *nfc = to_sunxi_nfc(nand->controller);
++	int nsectors, bytes = mtd->oobsize, strength, i;
++
++	ecc->size = 1024;
++	nsectors = mtd->writesize / ecc->size;
++	if (!nsectors)
++		return -EINVAL;
++
++	if (!nfc->caps->reg_user_data_len) {
++		/*
++		 * If there's a fixed user data length, subtract it before
++		 * computing the max ECC strength
++		 */
++		for (i = 0; i < nsectors; i++)
++			bytes -= sunxi_nfc_user_data_sz(sunxi_nand, i);
++
++		/*
++		 * The 2 BBM bytes are part of the user data, but the older
++		 * controllers subtract them too: not doing it could give a
++		 * stronger ECC, and break the compatibility.
++		 */
++		if (nfc->caps->legacy_max_strength)
++			bytes -= 2;
++	} else {
++		/*
++		 * User-data lengths are encoded in four-byte units. Reserve
++		 * the first word because it contains the two BBM bytes.
++		 */
++		bytes -= USER_DATA_SZ;
++	}
++
++	/* The rest can be used for the ECC bytes of each step */
++	bytes /= nsectors;
++
++	/* and bytes has to be even. */
++	if (bytes % 2)
++		bytes--;
++
++	strength = bytes * 8 / fls(8 * ecc->size);
++
++	for (i = 0; i < nfc->caps->nstrengths; i++) {
++		if (nfc->caps->ecc_strengths[i] > strength)
++			break;
++	}
++
++	if (!i) {
++		dev_err(mtd->dev, "no ECC strength fits in %u OOB bytes\n",
++			mtd->oobsize);
++		return -EOPNOTSUPP;
++	}
++
++	ecc->strength = nfc->caps->ecc_strengths[i - 1];
++
++	return 0;
++}
++
+ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
+ {
+ 	struct nand_chip *nand = mtd_to_nand(mtd);
+@@ -1672,6 +1786,13 @@ static int sunxi_nand_ecc_init(struct mtd_info *mtd, struct nand_ecc_ctrl *ecc)
+ 	struct sunxi_nfc *nfc = to_sunxi_nfc(sunxi_nand->nand.controller);
+ 	int ret;
+ 
++	if ((ecc->mode == NAND_ECC_HW || ecc->mode == NAND_ECC_HW_SYNDROME) &&
++	    (ecc->options & NAND_ECC_MAXIMIZE)) {
++		ret = sunxi_nand_ecc_maximize(mtd, ecc);
++		if (ret)
++			return ret;
++	}
++
+ 	if (!ecc->size) {
+ 		ecc->size = nand->ecc_step_ds;
+ 		ecc->strength = nand->ecc_strength_ds;
+@@ -1945,6 +2066,7 @@ static const u8 sunxi_user_data_len_h6[] = {
+ 
+ static const struct sunxi_nfc_caps sunxi_nfc_a10_caps = {
+ 	.has_ecc_block_512 = true,
++	.legacy_max_strength = true,
+ 	.nstrengths = ARRAY_SIZE(sunxi_ecc_strengths_a10),
+ 	.ecc_strengths = sunxi_ecc_strengths_a10,
+ 	.reg_ecc_err_cnt = NFC_REG_A10_ECC_ERR_CNT,
+diff --git a/drivers/mtd/nand/raw/sunxi_nand.h b/drivers/mtd/nand/raw/sunxi_nand.h
+index 1b2c514852d..92af5f82499 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand.h
++++ b/drivers/mtd/nand/raw/sunxi_nand.h
+@@ -186,6 +186,8 @@
+  * for distinction between compatible strings.
+  *
+  * @has_ecc_block_512:	If the ECC can handle 512B or only 1024B chuncks
++ * @legacy_max_strength:If the maximize strength function was off by 2 bytes
++ *			NB: this should not be used in new controllers
+  * @nstrengths:		Number of element of ECC strengths array
+  * @ecc_strengths:	available ECC strengths array
+  * @reg_ecc_err_cnt:	ECC error counter register
+@@ -208,6 +210,7 @@
+  */
+ struct sunxi_nfc_caps {
+ 	bool has_ecc_block_512;
++	bool legacy_max_strength;
+ 	unsigned int nstrengths;
+ 	const u8 *ecc_strengths;
+ 	unsigned int reg_ecc_err_cnt;
+diff --git a/drivers/mtd/nand/raw/sunxi_nand_spl.c b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+index cf351de4e8d..70f2192fe41 100644
+--- a/drivers/mtd/nand/raw/sunxi_nand_spl.c
++++ b/drivers/mtd/nand/raw/sunxi_nand_spl.c
+@@ -427,7 +427,7 @@ static int nand_maximize_user_data(struct nfc_config *conf, uint32_t oobsize,
+ 
+ static int nand_max_ecc_strength(struct nfc_config *conf)
+ {
+-	int max_oobsize, max_ecc_bytes;
++	int max_oobsize;
+ 	int nsectors = conf->page_size / conf->ecc_size;
+ 	unsigned int total_user_data_sz = 0;
+ 	int ecc_idx, i;
+@@ -453,8 +453,6 @@ static int nand_max_ecc_strength(struct nfc_config *conf)
+ 		return -EINVAL;
+ 	}
+ 
+-	max_ecc_bytes = max_oobsize / nsectors;
+-
+ 	/*
+ 	 * nand_min_user_data_sz() will return the total_user_data_sz in case
+ 	 * of a fixed user data length, or the minimal usable user data size
+@@ -463,8 +461,13 @@ static int nand_max_ecc_strength(struct nfc_config *conf)
+ 	 */
+ 	total_user_data_sz = nand_min_user_data_sz(conf, nsectors);
+ 
++	/*
++	 * ecc_bytes[] is per sector and total_user_data_sz covers the whole
++	 * page, so compare page totals against the OOB size.
++	 */
+ 	for (ecc_idx = 0; ecc_idx < ARRAY_SIZE(ecc_bytes); ecc_idx++) {
+-		if (ecc_bytes[ecc_idx] + total_user_data_sz > max_ecc_bytes)
++		if (ecc_bytes[ecc_idx] * nsectors + total_user_data_sz >
++		    max_oobsize)
+ 			break;
+ 	}
+ 
+diff --git a/drivers/watchdog/sunxi_wdt.c b/drivers/watchdog/sunxi_wdt.c
+index 467db5fe9bf..1130fc79298 100644
+--- a/drivers/watchdog/sunxi_wdt.c
++++ b/drivers/watchdog/sunxi_wdt.c
+@@ -91,6 +91,17 @@ static int sunxi_wdt_start(struct udevice *dev, u64 timeout, ulong flags)
+ 	val |= regs->wdt_key_val;
+ 	writel(val, base + regs->wdt_mode);
+ 
++	/*
++	 * On the sun4i watchdog (measured on an R8, sun5i) an enable written
++	 * right after the other mode register writes is lost: it reads back
++	 * as set, but the watchdog never fires. Writing it again 10 ms or
++	 * more later sticks.
++	 */
++	if (regs->wdt_cfg == regs->wdt_mode) {
++		mdelay(20);
++		writel(val, base + regs->wdt_mode);
++	}
++
+ 	return sunxi_wdt_reset(dev);
+ }
+ 
+@@ -107,13 +118,24 @@ static int sunxi_wdt_stop(struct udevice *dev)
+ 
+ static int sunxi_wdt_expire_now(struct udevice *dev, ulong flags)
+ {
++	struct sunxi_wdt_priv *priv = dev_get_priv(dev);
++	const struct sunxi_wdt_reg *regs = priv->regs;
++	void __iomem *base = priv->base;
+ 	int ret;
+ 
+ 	ret = sunxi_wdt_start(dev, 0, flags);
+ 	if (ret)
+ 		return ret;
+ 
+-	mdelay(500);
++	/*
++	 * Keep re-enabling the watchdog until it fires, as Linux and the
++	 * legacy sunxi reset_cpu() do: sun5i sometimes gets stuck otherwise.
++	 */
++	for (;;) {
++		mdelay(5);
++		writel(readl(base + regs->wdt_mode) | WDT_MODE_EN |
++		       regs->wdt_key_val, base + regs->wdt_mode);
++	}
+ 
+ 	return 0;
+ }
+diff --git a/include/linux/mtd/mtd.h b/include/linux/mtd/mtd.h
+index 1f97bc4fe11..0c44bed420e 100644
+--- a/include/linux/mtd/mtd.h
++++ b/include/linux/mtd/mtd.h
+@@ -147,6 +147,71 @@ struct nand_ecclayout {
+ 	struct nand_oobfree oobfree[MTD_MAX_OOBFREE_ENTRIES_LARGE];
+ };
+ 
++/**
++ * struct mtd_pairing_info - page pairing information
++ *
++ * @pair: pair id
++ * @group: group id
++ *
++ * The term "pair" is used here, even though TLC NANDs might group pages by 3
++ * (3 bits in a single cell). A pair should regroup all pages that are sharing
++ * the same cell. Pairs are then indexed in ascending order.
++ *
++ * @group is defining the position of a page in a given pair. It can also be
++ * seen as the bit position in the cell: page attached to bit 0 belongs to
++ * group 0, page attached to bit 1 belongs to group 1, etc.
++ *
++ * Example:
++ * The H27UCG8T2BTR-BC datasheet describes the following pairing scheme:
++ *
++ *		group-0		group-1
++ *
++ *  pair-0	page-0		page-4
++ *  pair-1	page-1		page-5
++ *  pair-2	page-2		page-8
++ *  ...
++ *  pair-127	page-251	page-255
++ *
++ *
++ * Note that the "group" and "pair" terms were extracted from Samsung and
++ * Hynix datasheets, and might be referenced under other names in other
++ * datasheets (Micron is describing this concept as "shared pages").
++ */
++struct mtd_pairing_info {
++	int pair;
++	int group;
++};
++
++/**
++ * struct mtd_pairing_scheme - page pairing scheme description
++ *
++ * @ngroups: number of groups. Should be related to the number of bits
++ *	     per cell.
++ * @get_info: converts a write-unit (page number within an erase block) into
++ *	      mtd_pairing information (pair + group). This function should
++ *	      fill the info parameter based on the wunit index or return
++ *	      -EINVAL if the wunit parameter is invalid.
++ * @get_wunit: converts pairing information into a write-unit (page) number.
++ *	       This function should return the wunit index pointed by the
++ *	       pairing information described in the info argument. It should
++ *	       return -EINVAL, if there's no wunit corresponding to the
++ *	       passed pairing information.
++ *
++ * See mtd_pairing_info documentation for a detailed explanation of the
++ * pair and group concepts.
++ *
++ * MTD users can query this information with the mtd_pairing_info_to_wunit()
++ * and mtd_wunit_to_pairing_info() helpers, and use mtd_pairing_groups() to
++ * iterate over all the pages of a given pair.
++ */
++struct mtd_pairing_scheme {
++	int ngroups;
++	int (*get_info)(struct mtd_info *mtd, int wunit,
++			struct mtd_pairing_info *info);
++	int (*get_wunit)(struct mtd_info *mtd,
++			 const struct mtd_pairing_info *info);
++};
++
+ struct module;	/* only needed for owner field in mtd_info */
+ 
+ struct mtd_info {
+@@ -215,6 +280,9 @@ struct mtd_info {
+ 	/* ECC layout structure pointer - read only! */
+ 	struct nand_ecclayout *ecclayout;
+ 
++	/* NAND pairing scheme, only provided for MLC/TLC NANDs */
++	const struct mtd_pairing_scheme *pairing;
++
+ 	/* the ecc step size. */
+ 	unsigned int ecc_step_size;
+ 
+@@ -514,6 +582,50 @@ static inline uint32_t mtd_mod_by_ws(uint64_t sz, struct mtd_info *mtd)
+ 	return do_div(sz, mtd->writesize);
+ }
+ 
++/**
++ * mtd_get_master() - get the MTD device a partition belongs to
++ * @mtd: MTD device or partition
++ *
++ * Return: the top-level MTD device (@mtd itself if it is not a partition).
++ */
++static inline struct mtd_info *mtd_get_master(struct mtd_info *mtd)
++{
++	while (mtd->parent)
++		mtd = mtd->parent;
++
++	return mtd;
++}
++
++static inline void mtd_set_pairing_scheme(struct mtd_info *mtd,
++					  const struct mtd_pairing_scheme *pairing)
++{
++	mtd->pairing = pairing;
++}
++
++static inline int mtd_wunit_per_eb(struct mtd_info *mtd)
++{
++	struct mtd_info *master = mtd_get_master(mtd);
++
++	return master->erasesize / mtd->writesize;
++}
++
++static inline int mtd_offset_to_wunit(struct mtd_info *mtd, loff_t offs)
++{
++	return mtd_div_by_ws(mtd_mod_by_eb(offs, mtd), mtd);
++}
++
++static inline loff_t mtd_wunit_to_offset(struct mtd_info *mtd, loff_t base,
++					 int wunit)
++{
++	return base + (wunit * mtd->writesize);
++}
++
++int mtd_wunit_to_pairing_info(struct mtd_info *mtd, int wunit,
++			      struct mtd_pairing_info *info);
++int mtd_pairing_info_to_wunit(struct mtd_info *mtd,
++			      const struct mtd_pairing_info *info);
++int mtd_pairing_groups(struct mtd_info *mtd);
++
+ static inline int mtd_has_oob(const struct mtd_info *mtd)
+ {
+ 	return mtd->_read_oob && mtd->_write_oob;
+diff --git a/include/linux/mtd/partitions.h b/include/linux/mtd/partitions.h
+index 1959a695855..628018d3d40 100644
+--- a/include/linux/mtd/partitions.h
++++ b/include/linux/mtd/partitions.h
+@@ -40,6 +40,7 @@ struct mtd_partition {
+ 	uint64_t size;			/* partition size */
+ 	uint64_t offset;		/* offset within the master MTD space */
+ 	uint32_t mask_flags;		/* master MTD flags to mask out for this partition */
++	uint32_t add_flags;		/* flags to add to the partition */
+ 	struct nand_ecclayout *ecclayout;	/* out of band layout for this partition (NAND only) */
+ };
+ 
+diff --git a/include/linux/mtd/rawnand.h b/include/linux/mtd/rawnand.h
+index 3e80b134063..511648e3c12 100644
+--- a/include/linux/mtd/rawnand.h
++++ b/include/linux/mtd/rawnand.h
+@@ -1166,6 +1166,9 @@ extern const struct nand_manufacturer_ops micron_nand_manuf_ops;
+ extern const struct nand_manufacturer_ops amd_nand_manuf_ops;
+ extern const struct nand_manufacturer_ops macronix_nand_manuf_ops;
+ 
++/* MLC pairing schemes */
++extern const struct mtd_pairing_scheme dist3_pairing_scheme;
++
+ int nand_default_bbt(struct mtd_info *mtd);
+ int nand_markbad_bbt(struct mtd_info *mtd, loff_t offs);
+ int nand_isreserved_bbt(struct mtd_info *mtd, loff_t offs);
+diff --git a/include/mtd/mtd-abi.h b/include/mtd/mtd-abi.h
+index ea244fbaeb0..96850aff93a 100644
+--- a/include/mtd/mtd-abi.h
++++ b/include/mtd/mtd-abi.h
+@@ -94,6 +94,7 @@ struct mtd_write_req {
+ #define MTD_BIT_WRITEABLE	0x800	/* Single bits can be flipped */
+ #define MTD_NO_ERASE		0x1000	/* No erase necessary */
+ #define MTD_POWERUP_LOCK	0x2000	/* Always locked after reset */
++#define MTD_SLC_ON_MLC_EMULATION 0x4000	/* Emulate SLC behavior on MLC NANDs */
+ 
+ /* Some common devices / combinations of capabilities */
+ #define MTD_CAP_ROM		0
+diff --git a/lib/image-sparse.c b/lib/image-sparse.c
+index 09225692e9b..8e9cd109e33 100644
+--- a/lib/image-sparse.c
++++ b/lib/image-sparse.c
+@@ -55,7 +55,14 @@ static lbaint_t write_sparse_chunk_raw(struct sparse_storage *info,
+ 				       char *response)
+ {
+ 	lbaint_t n = blkcnt, write_blks, blks = 0;
+-	lbaint_t aligned_buf_blks = FASTBOOT_MAX_BLK_WRITE;
++	/*
++	 * FASTBOOT_MAX_BLK_WRITE blocks of 512 bytes, an 8 MiB bounce buffer.
++	 * Keep that size for larger blocks: with the 16 KiB pages of some NAND
++	 * the block count alone would ask malloc for 256 MiB.
++	 */
++	lbaint_t aligned_buf_blks = max_t(lbaint_t, 1,
++					  FASTBOOT_MAX_BLK_WRITE * 512 /
++					  info->blksz);
+ 	uint32_t *aligned_buf = NULL;
+ 
+ 	if (CONFIG_IS_ENABLED(SYS_DCACHE_OFF)) {
