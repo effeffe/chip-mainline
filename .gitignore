@@ -6,3 +6,7 @@ build-*/
 /build/
 __pycache__/
 /ArchLinuxArm/ArchLinuxARM-armv7-latest.tar.gz*
+/ArchLinuxArm/ArchLinuxARM/
+*.ubifs
+*.ubi
+*.ubi.sparse
