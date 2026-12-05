@@ -1,0 +1,9 @@
+#size: 0x1ff000000 -> 8573157376 Byte
+[rootfs_volume]
+mode=ubi
+image=ArchLinuxARM-armv7-latest
+vol_id=1
+vol_type=dynamic
+vol_name=rootfs
+vol_alignment=1
+vol_flags=autoresize
