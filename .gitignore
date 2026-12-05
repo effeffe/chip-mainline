@@ -5,3 +5,4 @@ build-*/
 # DIP overlays from scripts/build-overlays.sh
 /build/
 __pycache__/
+/ArchLinuxArm/ArchLinuxARM-armv7-latest.tar.gz*
