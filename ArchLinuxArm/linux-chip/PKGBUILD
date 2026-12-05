@@ -1,0 +1,142 @@
+# Maintainer: Filippo Falezza <effeffe99@gmail.com>
+#
+# Linux for the NextThing Co. CHIP (Allwinner R8), cross-compiled on an
+# x86_64 PC for Arch Linux ARM (armv7h):
+#
+#   makepkg --config makepkg-armv7h.conf
+#
+# Linux v7.3.6 from kernel.org, this repository's patches/linux, Arch Linux
+# ARM's linux-armv7 configuration (config.alarm, core/linux-armv7 at 7.3.6)
+# and configs/linux/chip.config on top. It replaces linux-armv7 and installs
+# what U-Boot loads, under fixed names:
+#
+#   /boot/zImage                     the kernel
+#   /boot/dtbs/sun5i-r8-chip.dtb     the board DTB, with symbols for overlays
+#   /boot/dtbs/overlays/dip-*.dtbo   the DIP overlays (dts/overlays)
+#   /boot/boot.cmd, /boot/boot.scr   boot/boot.cmd (SLC mode) with those names
+#
+# No initramfs: what mounts the root UBIFS is built in. The compiler is
+# arm-linux-gnueabihf-gcc unless CROSS_COMPILE names another; it isn't in
+# makedepends because its package name depends on where it comes from.
+
+_repo=$(realpath "$startdir/../..")
+
+pkgbase=linux-chip
+pkgname=linux-chip
+pkgver=7.3.6
+pkgrel=1
+pkgdesc="Linux kernel and modules for the NextThing Co. CHIP"
+arch=(armv7h)
+url="https://github.com/effeffe/chip-mainline"
+license=(GPL-2.0-only)
+makedepends=(bc dtc perl python tar uboot-tools xz)
+options=(!strip !debug !lto)
+backup=(boot/boot.cmd boot/boot.scr)
+source=(
+	"https://cdn.kernel.org/pub/linux/kernel/v${pkgver%%.*}.x/linux-$pkgver.tar."{xz,sign}
+	config.alarm
+)
+validpgpkeys=(
+	ABAF11C65A2970B130ABE3C479BE3E4300411886  # Linus Torvalds
+	647F28654894E3BD457199BE38DBBDC86092693E  # Greg Kroah-Hartman
+)
+sha256sums=('8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723'
+            'SKIP'
+            '2b794ba7d3ec2ef66a2178eb246087a8805ecd765cfe1a0807860d7c4586dcef')
+
+export ARCH=arm
+export CROSS_COMPILE=${CROSS_COMPILE:-arm-linux-gnueabihf-}
+export KBUILD_BUILD_HOST=archlinuxarm
+export KBUILD_BUILD_USER=$pkgbase
+export KBUILD_BUILD_TIMESTAMP="$(date -Ru${SOURCE_DATE_EPOCH:+d @$SOURCE_DATE_EPOCH})"
+
+prepare() {
+	if ! command -v "${CROSS_COMPILE}gcc" >/dev/null; then
+		error "${CROSS_COMPILE}gcc not found: install an ARM hard-float cross compiler or set CROSS_COMPILE"
+		return 1
+	fi
+
+	cd "linux-$pkgver"
+
+	echo "Setting version..."
+	echo "-$pkgrel" > localversion.10-pkgrel
+	echo "${pkgbase#linux}" > localversion.20-pkgname
+
+	local p
+	for p in "$_repo"/patches/linux/*.patch; do
+		echo "Applying ${p##*/}"
+		patch -Np1 < "$p"
+	done
+
+	echo "Setting config..."
+	cp ../config.alarm .config
+	scripts/kconfig/merge_config.sh -m .config "$_repo/configs/linux/chip.config"
+	# the version comes from the localversion files above, not "-ARCH"
+	scripts/config --set-str LOCALVERSION ""
+	make olddefconfig
+	# every option chip.config sets must have survived olddefconfig
+	local line
+	while read -r line; do
+		grep -qxF -- "$line" .config || { error "chip.config option not applied: $line"; return 1; }
+	done < <(grep -E '^(CONFIG_|# CONFIG_)' "$_repo/configs/linux/chip.config")
+	diff -u ../config.alarm .config || :
+
+	make -s kernelrelease > version
+	echo "Prepared $pkgbase version $(<version)"
+}
+
+build() {
+	cd "linux-$pkgver"
+	# DTC_FLAGS=-@ keeps the symbols in the DTB, which the overlays need
+	make zImage modules allwinner/sun5i-r8-chip.dtb DTC_FLAGS=-@
+
+	# DIP overlays, as scripts/build-overlays.sh builds them: each must
+	# apply to the DTB (fdtoverlay fails on a missing label)
+	local src name dtb=arch/arm/boot/dts/allwinner/sun5i-r8-chip.dtb
+	mkdir -p ../overlays
+	for src in "$_repo"/dts/overlays/*.dtso; do
+		name=$(basename "$src" .dtso)
+		cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+			-I "$_repo/dts/overlays" -I include -I scripts/dtc/include-prefixes "$src" |
+			scripts/dtc/dtc -@ -q -I dts -O dtb -o "../overlays/$name.dtbo" -
+		fdtoverlay -i "$dtb" -o ../overlays/.check.dtb "../overlays/$name.dtbo"
+		rm -f ../overlays/.check.dtb
+	done
+
+	# boot/boot.cmd, loading this package's file names
+	sed -e 's|^\(ubifsload ${kernel_addr_r}\) .*|\1 /boot/zImage|' \
+		-e 's|^\(ubifsload ${fdt_addr_r}\) .*|\1 /boot/dtbs/sun5i-r8-chip.dtb|' \
+		"$_repo/boot/boot.cmd" > ../boot.cmd
+	grep -qx 'ubifsload ${kernel_addr_r} /boot/zImage' ../boot.cmd &&
+		grep -qx 'ubifsload ${fdt_addr_r} /boot/dtbs/sun5i-r8-chip.dtb' ../boot.cmd ||
+		{ error "boot.cmd: the ubifsload lines weren't found"; return 1; }
+	mkimage -A arm -T script -C none -n "CHIP NAND boot" -d ../boot.cmd ../boot.scr
+}
+
+package() {
+	depends=(coreutils kmod)
+	optdepends=('linux-firmware-realtek: firmware for the WiFi (r8723bs)'
+		'wireless-regdb: WiFi regulatory database'
+		'uboot-tools: mkimage, to rebuild /boot/boot.scr after editing /boot/boot.cmd')
+	conflicts=(linux-armv7)
+
+	cd "linux-$pkgver"
+	local kver modulesdir
+	kver=$(<version)
+	modulesdir="$pkgdir/usr/lib/modules/$kver"
+
+	echo "Installing modules..."
+	# modules.dep and the rest come from kmod's depmod pacman hook
+	make INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 \
+		DEPMOD=/doesnt/exist modules_install
+	rm -f "$modulesdir/build"
+	echo "$pkgbase" > "$modulesdir/pkgbase"
+
+	echo "Installing boot files..."
+	install -Dm644 arch/arm/boot/zImage "$pkgdir/boot/zImage"
+	install -Dm644 arch/arm/boot/dts/allwinner/sun5i-r8-chip.dtb \
+		"$pkgdir/boot/dtbs/sun5i-r8-chip.dtb"
+	install -Dm644 -t "$pkgdir/boot/dtbs/overlays" ../overlays/*.dtbo
+	install -Dm644 ../boot.cmd "$pkgdir/boot/boot.cmd"
+	install -Dm644 ../boot.scr "$pkgdir/boot/boot.scr"
+}
